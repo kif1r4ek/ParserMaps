@@ -33,7 +33,11 @@ else:
 browsers_dir = os.environ.get("PARSER_MAPS_BROWSERS", str(ROOT / "build" / "ms-playwright"))
 browsers_tree = None
 if Path(browsers_dir).exists():
-    browsers_tree = Tree(browsers_dir, prefix="ms-playwright")
+    # Нужен только оконный Chromium (+ winldd для проверки зависимостей на Windows).
+    # Исключаем headless_shell и ffmpeg — они не используются и весят сотни МБ.
+    _skip = ("chromium_headless_shell", "ffmpeg")
+    browsers_tree = [e for e in Tree(browsers_dir, prefix="ms-playwright")
+                     if not any(s in e[0].replace("\\", "/") for s in _skip)]
 else:
     raise SystemExit(f"Не найден Chromium в {browsers_dir} — сначала установите его (см. build.bat)")
 

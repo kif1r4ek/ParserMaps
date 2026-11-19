@@ -1,0 +1,198 @@
+"""Главное окно: навигация, экраны, связка с движком и пакетный стриминг в таблицу."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from parser_maps.app.config import Settings
+from parser_maps.core.events import OrgFound, Phase, Progress
+from parser_maps.core.job import JobSpec
+from parser_maps.core.job_service import JobService
+from parser_maps.core.models import Organization
+from parser_maps.geo.repository import GeoRepository
+from parser_maps.storage.db import Database
+from parser_maps.storage.repository import JobRepository, row_to_org
+from parser_maps.ui.screens.history import HistoryScreen
+from parser_maps.ui.screens.parsing import ParsingScreen
+from parser_maps.ui.screens.results import ResultsScreen
+from parser_maps.ui.screens.settings_screen import SettingsScreen
+from parser_maps.ui.table_model import OrganizationsModel
+from parser_maps.ui.theme import qss_for
+
+_NAV = ["Парсинг", "Результаты", "История", "Настройки"]
+
+
+def _geo_path(settings: Settings) -> Path:
+    local = Path("data/geo.sqlite")
+    return local if local.exists() else settings.geo_db_path
+
+
+class MainWindow(QWidget):
+    def __init__(self, settings: Settings) -> None:
+        super().__init__()
+        self.setObjectName("Root")
+        self.setWindowTitle("ParserMaps — 2ГИС и Яндекс Карты")
+        self.resize(1180, 760)
+        self.settings = settings
+        self._ui_state = settings.data_dir / "ui_state.json"
+        self.theme = self._load_theme()
+
+        self.geo = GeoRepository(_geo_path(settings))
+        self.db = Database(settings.db_path)
+        self.model = OrganizationsModel()
+        self.job_service = JobService(settings)
+
+        self._buffer: list[Organization] = []
+        self._flush_timer = QTimer(self)
+        self._flush_timer.setInterval(400)
+        self._flush_timer.timeout.connect(self._flush_buffer)
+
+        self.parsing = ParsingScreen(self.geo)
+        self.results = ResultsScreen(self.model)
+        self.history = HistoryScreen(self.db)
+        self.settings_screen = SettingsScreen(settings, self.theme)
+
+        self.stack = QStackedWidget()
+        for w in (self.parsing, self.results, self.history, self.settings_screen):
+            self.stack.addWidget(w)
+
+        nav = self._build_nav()
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(nav)
+        layout.addWidget(self.stack, 1)
+
+        self._wire()
+        self.history.reload()
+
+    # --- навигация ---
+    def _build_nav(self) -> QWidget:
+        nav = QWidget()
+        nav.setObjectName("Nav")
+        nav.setFixedWidth(200)
+        box = QVBoxLayout(nav)
+        box.setContentsMargins(12, 20, 12, 20)
+        box.setSpacing(6)
+        brand = QLabel("ParserMaps")
+        brand.setObjectName("H2")
+        box.addWidget(brand)
+        box.addSpacing(16)
+        self._nav_group = QButtonGroup(self)
+        for i, name in enumerate(_NAV):
+            btn = QPushButton(name)
+            btn.setObjectName("NavBtn")
+            btn.setCheckable(True)
+            btn.setChecked(i == 0)
+            btn.clicked.connect(lambda _=False, idx=i: self.stack.setCurrentIndex(idx))
+            self._nav_group.addButton(btn)
+            box.addWidget(btn)
+        box.addStretch()
+        return nav
+
+    def _goto(self, idx: int) -> None:
+        self.stack.setCurrentIndex(idx)
+        self._nav_group.buttons()[idx].setChecked(True)
+
+    # --- связи ---
+    def _wire(self) -> None:
+        self.parsing.startRequested.connect(self._on_start)
+        self.parsing.pauseRequested.connect(self._on_pause)
+        self.parsing.stopRequested.connect(self.job_service.stop)
+        self.results.rowsVisible.connect(self.job_service.request_priority)
+        self.history.openJob.connect(self._open_job)
+        self.settings_screen.themeChanged.connect(self._apply_theme)
+
+        self.job_service.progress.connect(self._on_progress)
+        self.job_service.org_event.connect(self._on_org)
+        self.job_service.finished.connect(self._on_finished)
+        self.job_service.failed.connect(self._on_failed)
+
+    def _on_start(self, spec: JobSpec, source_name: str, windows: int) -> None:
+        self.model.set_orgs([])
+        self._buffer.clear()
+        self._flush_timer.start()
+        self._goto(1)  # Результаты — чтобы видеть стрим
+        try:
+            self.job_service.start(spec, source_name=source_name, windows=windows)
+        except RuntimeError as exc:
+            self.parsing.update_progress(str(exc))
+            self.parsing.set_running(False)
+
+    def _on_pause(self) -> None:
+        # ParsingScreen сам переключает надпись; здесь решаем pause/resume по состоянию
+        if self.parsing.pause_btn.text() == "Продолжить":
+            self.job_service.pause()
+        else:
+            self.job_service.resume()
+
+    def _on_progress(self, p: Progress) -> None:
+        if p.phase in (Phase.SEARCH, Phase.ENRICH):
+            self.parsing.update_progress(
+                f"{p.phase.value}: найдено {p.found}, обогащено {p.enriched}"
+                f" из {p.enrich_total}, {p.rate:.1f}/с"
+            )
+        elif p.phase is Phase.PAUSED:
+            self.parsing.update_progress("Пауза")
+
+    def _on_org(self, e: OrgFound) -> None:
+        if isinstance(e.org, Organization):
+            self._buffer.append(e.org)
+
+    def _flush_buffer(self) -> None:
+        if self._buffer:
+            batch, self._buffer = self._buffer, []
+            self.model.upsert_many(batch)
+
+    def _on_finished(self, job_id: int) -> None:
+        self._flush_buffer()
+        self._flush_timer.stop()
+        self.parsing.set_running(False)
+        self.parsing.update_progress(f"Готово. Организаций: {self.model.rowCount()}")
+        self.history.reload()
+
+    def _on_failed(self, msg: str) -> None:
+        self._flush_buffer()
+        self._flush_timer.stop()
+        self.parsing.set_running(False)
+        self.parsing.update_progress(f"Ошибка: {msg}")
+
+    def _open_job(self, job_id: int) -> None:
+        with self.db.session() as s:
+            rows = JobRepository(s).orgs_for_job(job_id)
+            orgs = [row_to_org(r) for r in rows]
+        self.model.set_orgs(orgs)
+        self._goto(1)
+
+    # --- тема ---
+    def _apply_theme(self, theme: str) -> None:
+        from PySide6.QtWidgets import QApplication
+
+        self.theme = theme
+        QApplication.instance().setStyleSheet(qss_for(theme))
+        self._save_theme(theme)
+
+    def _load_theme(self) -> str:
+        try:
+            return json.loads(self._ui_state.read_text()).get("theme", "light")
+        except Exception:  # noqa: BLE001
+            return "light"
+
+    def _save_theme(self, theme: str) -> None:
+        try:
+            self.settings.ensure_dirs()
+            self._ui_state.write_text(json.dumps({"theme": theme}))
+        except Exception:  # noqa: BLE001, S110
+            pass

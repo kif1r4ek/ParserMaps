@@ -17,6 +17,7 @@ dependencies = [
     "shapely>=2.0",
     "zstandard>=0.23",
     "xlsxwriter>=3.2",
+    "pyside6>=6.8",
 ]
 
 [dependency-groups]
@@ -26,6 +27,12 @@ dev = [
     "ruff>=0.7",
     "mypy>=1.13",
 ]
+
+[project.gui-scripts]
+parser-maps = "parser_maps.app.main:main"
+
+[project.scripts]
+parser-maps-cli = "parser_maps.cli:main"
 
 [build-system]
 requires = ["hatchling"]

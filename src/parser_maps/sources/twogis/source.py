@@ -67,6 +67,24 @@ class TwoGisSource:
                 return
         raise RuntimeError("Капча не решена за отведённое время")
 
+    async def _wait_page1(self, session: BrowserSession, wait_seconds: float = 12.0) -> list[dict]:
+        """Дождаться наполнения window.initialState и вернуть элементы первой страницы."""
+        import time as _t
+
+        deadline = _t.monotonic() + wait_seconds
+        while _t.monotonic() < deadline:
+            if session.captcha_seen.is_set():
+                await self._handle_captcha(session)
+                deadline = _t.monotonic() + wait_seconds
+            try:
+                items = await session.page.evaluate(_PAGE1_JS)
+            except Exception:
+                items = []
+            if items:
+                return items
+            await asyncio.sleep(0.4)
+        return []
+
     async def search(
         self, query: str, *, city_path: str, max_items: int | None = None
     ) -> AsyncIterator[Organization]:
@@ -110,11 +128,10 @@ class TwoGisSource:
                 await self._handle_captcha(session)
 
             emitted = 0
-            # Страница 1 — из состояния страницы (SSR, без API-вызова)
-            try:
-                raw_items = await session.page.evaluate(_PAGE1_JS)
-            except Exception:
-                raw_items = []
+            # Страница 1 — из состояния страницы (SSR, без API-вызова).
+            # Состояние наполняется JS уже после domcontentloaded (особенно на свежем профиле),
+            # поэтому ждём появления профилей до чтения.
+            raw_items = await self._wait_page1(session)
             for raw in raw_items:
                 org = _emit(parse_item(raw))
                 if org:

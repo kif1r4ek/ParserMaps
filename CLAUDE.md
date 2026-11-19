@@ -24,7 +24,9 @@ uv.exe sync                         # зависимости
 uv.exe run pytest                   # юнит-тесты (без сети)
 uv.exe run pytest -m live           # live smoke-тесты против реальных карт (вручную)
 uv.exe run ruff check . && uv.exe run mypy src
-uv.exe run python -m parser_maps    # запуск приложения
+uv.exe run python -m parser_maps        # запуск GUI-приложения
+uv.exe run python -m parser_maps.cli run 2gis "Москва" "кафе" --limit 40   # проверка движка из консоли
+QT_QPA_PLATFORM=offscreen uv.exe run pytest   # UI-тесты в headless (CI/WSL)
 packaging\build.bat                 # сборка .exe + установщика
 ```
 

@@ -127,7 +127,7 @@ class Orchestrator:
             await self._pause.wait()
             self._orgs[org.source_id] = org
             self._save_org(org)
-            self._emit(OrgFound(org.source_id, str(org.source), org.enriched))
+            self._emit(OrgFound(org.source_id, str(org.source), org.enriched, org))
             if not org.enriched and wants_enrich(
                 source=SourceName(org.source), has_website=org.has_website, policy=spec.enrich_policy
             ):
@@ -159,7 +159,7 @@ class Orchestrator:
                 self._orgs[task.sid] = full
                 self._enriched.add(task.sid)
                 self._save_org(full)
-                self._emit(OrgFound(task.sid, str(full.source), full.enriched))
+                self._emit(OrgFound(task.sid, str(full.source), full.enriched, full))
                 self._emit(
                     Progress(
                         Phase.ENRICH,

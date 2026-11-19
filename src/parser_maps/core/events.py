@@ -33,3 +33,4 @@ class OrgFound:
     source_id: str
     source: str
     enriched: bool
+    org: object = None  # Organization (object, чтобы не создавать цикл импорта)

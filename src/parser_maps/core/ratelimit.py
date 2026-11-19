@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 
@@ -24,10 +25,17 @@ class RateLimitConfig:
 class AdaptiveRateLimiter:
     """Token-bucket с динамически меняющейся частотой."""
 
-    def __init__(self, config: RateLimitConfig | None = None, *, start_rate: float | None = None) -> None:
+    def __init__(
+        self,
+        config: RateLimitConfig | None = None,
+        *,
+        start_rate: float | None = None,
+        on_rate_change: Callable[[float], None] | None = None,
+    ) -> None:
         self.cfg = config or RateLimitConfig()
         self.rate = start_rate if start_rate is not None else self.cfg.start_rate
         self.rate = max(self.cfg.min_rate, min(self.cfg.max_rate, self.rate))
+        self._on_rate_change = on_rate_change
         self._lock = asyncio.Lock()
         self._next_at = 0.0
         self._paused_until = 0.0
@@ -44,11 +52,20 @@ class AdaptiveRateLimiter:
 
     def on_success(self) -> None:
         self.rate = min(self.cfg.max_rate, self.rate * self.cfg.increase_factor)
+        self._notify()
 
     def on_failure(self) -> None:
         """Капча / 429 / подозрительный ответ: тормозим и делаем паузу."""
         self.rate = max(self.cfg.min_rate, self.rate * self.cfg.decrease_factor)
         self._paused_until = time.monotonic() + self.cfg.backoff_seconds
+        self._notify()
+
+    def _notify(self) -> None:
+        if self._on_rate_change is not None:
+            try:
+                self._on_rate_change(self.safe_rate)
+            except Exception:  # noqa: BLE001
+                pass
 
     @property
     def safe_rate(self) -> float:

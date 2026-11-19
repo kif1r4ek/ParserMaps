@@ -18,17 +18,17 @@ from parser_maps.core.hybrid_coordinator import HybridCoordinator
 from parser_maps.core.job import JobSpec
 from parser_maps.core.models import Mode
 from parser_maps.core.orchestrator import Orchestrator
-from parser_maps.core.ratelimit import AdaptiveRateLimiter
+from parser_maps.core.ratestore import RateStore
 from parser_maps.sources.twogis.source import TwoGisSource
 from parser_maps.sources.yandex.source import YandexSource
 from parser_maps.storage.db import Database
 
 
-def _make_source(name: str, pool: BrowserPool):  # noqa: ANN202
+def _make_source(name: str, pool: BrowserPool, store: RateStore):  # noqa: ANN202
     if name == "2gis":
-        return TwoGisSource(pool, AdaptiveRateLimiter())
+        return TwoGisSource(pool, store.make_limiter("2gis"))
     if name == "yandex":
-        return YandexSource(pool, AdaptiveRateLimiter())
+        return YandexSource(pool, store.make_limiter("yandex"))
     raise ValueError(f"Источник пока не поддержан: {name}")
 
 
@@ -73,13 +73,16 @@ class _EngineThread(QThread):
         )
         await pool.start()
         db = Database(self._settings.db_path)
+        store = RateStore(self._settings.rate_state_path)
         try:
             if self._spec.mode is Mode.HYBRID:
-                self._ctrl = HybridCoordinator(self._settings, pool, db, on_event=self._on_event)
+                self._ctrl = HybridCoordinator(
+                    self._settings, pool, db, store=store, on_event=self._on_event
+                )
                 await self._ctrl.run(self._spec)
                 self.finished_job.emit(-1)
             else:
-                source = _make_source(self._source_name, pool)
+                source = _make_source(self._source_name, pool, store)
                 self._ctrl = Orchestrator(source, db, enrich_workers=self._windows, on_event=self._on_event)
                 job_id = await self._ctrl.run(self._spec)
                 self.finished_job.emit(job_id)

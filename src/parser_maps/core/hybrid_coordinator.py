@@ -17,7 +17,7 @@ from parser_maps.core.events import HybridReady, OrgFound, Phase, Progress
 from parser_maps.core.job import JobSpec
 from parser_maps.core.models import Mode, Organization
 from parser_maps.core.orchestrator import Orchestrator
-from parser_maps.core.ratelimit import AdaptiveRateLimiter
+from parser_maps.core.ratestore import RateStore
 from parser_maps.hybrid.runner import build_hybrid_rows
 from parser_maps.sources.twogis.source import TwoGisSource
 from parser_maps.sources.yandex.source import YandexSource
@@ -34,13 +34,17 @@ class HybridCoordinator:
         pool: BrowserPool,
         db: Database,
         *,
+        store: RateStore | None = None,
         on_event: EventCb | None = None,
     ) -> None:
         self.settings = settings
         self.pool = pool
         self.db = db
+        self.store = store or RateStore(settings.rate_state_path)
         self.on_event = on_event or (lambda e: None)
         self._orchestrators: list[Orchestrator] = []
+        # Делим окна пула между двумя источниками (минимум по одному на источник).
+        self._workers_per_source = max(1, pool.size // 2)
 
     def pause(self) -> None:
         for o in self._orchestrators:
@@ -70,8 +74,9 @@ class HybridCoordinator:
             self.on_event(Progress(Phase.PLANNING, message=f"{source_name}: из кэша ({len(cached)})"))
             return cached
 
-        source = YandexSource(self.pool, AdaptiveRateLimiter()) if source_name == "yandex" \
-            else TwoGisSource(self.pool, AdaptiveRateLimiter())
+        limiter = self.store.make_limiter(source_name)
+        source = YandexSource(self.pool, limiter) if source_name == "yandex" \
+            else TwoGisSource(self.pool, limiter)
         sub = JobSpec(
             mode=Mode(source_name),
             query=spec.query,
@@ -91,7 +96,7 @@ class HybridCoordinator:
             elif isinstance(e, Progress) and e.phase in (Phase.SEARCH, Phase.ENRICH):
                 self.on_event(e)
 
-        orch = Orchestrator(source, self.db, enrich_workers=1, on_event=on_sub)
+        orch = Orchestrator(source, self.db, enrich_workers=self._workers_per_source, on_event=on_sub)
         self._orchestrators.append(orch)
         await orch.run(sub)
         job_id = orch.job_id

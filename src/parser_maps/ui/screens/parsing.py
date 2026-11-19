@@ -96,7 +96,7 @@ class ParsingScreen(QWidget):
         params_row.addWidget(QLabel("Окон браузера:"))
         self.windows = QSpinBox()
         self.windows.setRange(1, 6)
-        self.windows.setValue(2)
+        self.windows.setValue(3)  # 3 окна ≈ 1.8× к обогащению против 1 (замер tools/bench_enrich.py)
         params_row.addWidget(self.windows)
         params_row.addSpacing(20)
         params_row.addWidget(QLabel("Лимит (0 — без лимита):"))

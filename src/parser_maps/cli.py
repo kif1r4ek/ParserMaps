@@ -19,7 +19,7 @@ from parser_maps.core.events import OrgFound, Phase, Progress
 from parser_maps.core.job import JobSpec
 from parser_maps.core.models import EnrichPolicy, Mode
 from parser_maps.core.orchestrator import Orchestrator
-from parser_maps.core.ratelimit import AdaptiveRateLimiter
+from parser_maps.core.ratestore import RateStore
 from parser_maps.geo.city_resolver import resolve_2gis
 from parser_maps.geo.repository import GeoRepository
 from parser_maps.sources.twogis.source import TwoGisSource
@@ -62,8 +62,10 @@ async def cmd_run(source_name: str, city_q: str, query: str, limit: int, policy:
     await pool.start()
     db = Database(settings.db_path)
     try:
-        source = YandexSource(pool, AdaptiveRateLimiter()) if source_name == "yandex" \
-            else TwoGisSource(pool, AdaptiveRateLimiter())
+        store = RateStore(settings.rate_state_path)
+        limiter = store.make_limiter(source_name)
+        source = YandexSource(pool, limiter) if source_name == "yandex" \
+            else TwoGisSource(pool, limiter)
         counters = {"found": 0, "enriched": 0}
 
         def on_event(e: Progress | OrgFound) -> None:

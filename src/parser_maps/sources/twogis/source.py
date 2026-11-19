@@ -12,6 +12,7 @@ from urllib.parse import quote
 
 from loguru import logger
 from playwright.async_api import Response
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from parser_maps.browser.pool import BrowserPool, BrowserSession
 from parser_maps.core.models import Organization, SourceName
@@ -38,6 +39,17 @@ _CARD_STATE_JS = """(id) => {
     if (d && String(d.id).split('_')[0] === String(id)) return d;
   }
   return null;
+}"""
+
+# Предикат готовности карточки: профиль с contact_groups появился в состоянии (для wait_for_function).
+_CARD_READY_JS = """(id) => {
+  const prof = (window.initialState && window.initialState.data
+    && window.initialState.data.entity && window.initialState.data.entity.profile) || {};
+  for (const key of Object.keys(prof)) {
+    const d = (prof[key] && prof[key].data) ? prof[key].data : prof[key];
+    if (d && String(d.id).split('_')[0] === String(id)) return d.contact_groups !== undefined;
+  }
+  return false;
 }"""
 
 
@@ -82,7 +94,7 @@ class TwoGisSource:
                 items = []
             if items:
                 return items
-            await asyncio.sleep(0.4)
+            await asyncio.sleep(0.15)
         return []
 
     async def search(
@@ -186,12 +198,15 @@ class TwoGisSource:
             await session.page.goto(org.card_url, wait_until="domcontentloaded")
             if session.captcha_seen.is_set():
                 await self._handle_captcha(session)
+            # Ждём появления профиля с contact_groups (опрос каждые 100 мс, возврат сразу по готовности).
             raw = None
-            for _ in range(int(_RESPONSE_TIMEOUT * 2)):
-                raw = await session.page.evaluate(_CARD_STATE_JS, org.source_id)
-                if raw and raw.get("contact_groups") is not None:
-                    break
-                await asyncio.sleep(0.5)
+            try:
+                await session.page.wait_for_function(
+                    _CARD_READY_JS, arg=org.source_id, timeout=_RESPONSE_TIMEOUT * 1000, polling=100
+                )
+            except PlaywrightTimeoutError:
+                logger.debug("Карточка {} не наполнилась за таймаут", org.source_id)
+            raw = await session.page.evaluate(_CARD_STATE_JS, org.source_id)
 
         if not raw:
             logger.warning("Нет данных карточки для {}", org.source_id)

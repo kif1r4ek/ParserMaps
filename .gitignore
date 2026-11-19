@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+dist/
+build/
+*.egg-info/
+
+# Данные пользователя и артефакты (см. CLAUDE.md)
+*.db
+*.sqlite
+*.sqlite3
+!data/geo.sqlite
+*.xlsx
+*.csv
+*.log
+logs/
+browser_profile/
+ms-playwright/
+
+# Результаты спайков (сырые ответы карт содержат реальные контакты)
+tools/spike/out/
+
+# Приватный функционал никогда не кладётся сюда
+parser_maps_private/
+private/
+.env

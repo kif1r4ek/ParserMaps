@@ -1,0 +1,49 @@
+[project]
+name = "parser-maps"
+version = "0.0.1"
+description = "Сбор карточек организаций из 2GIS и Яндекс Карт (РФ, КЗ, РБ) — десктоп-приложение"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "playwright>=1.48",
+    "pydantic>=2.9",
+    "loguru>=0.7",
+    "sqlalchemy>=2.0",
+    "alembic>=1.14",
+    "pydantic-settings>=2.6",
+    "rapidfuzz>=3.10",
+    "phonenumbers>=8.13",
+    "shapely>=2.0",
+    "zstandard>=0.23",
+    "xlsxwriter>=3.2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.7",
+    "mypy>=1.13",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/parser_maps"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = ["live: тесты против реальных карт (сеть), запускаются вручную"]
+addopts = "-m 'not live'"

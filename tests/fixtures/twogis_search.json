@@ -1,0 +1,33 @@
+{
+  "meta": {"api_version": "3.0.22125", "code": 200, "issue_date": "20261119"},
+  "result": {
+    "total": 6729,
+    "items": [
+      {
+        "id": "70000001000000001",
+        "type": "branch",
+        "name": "Тестовое кафе, сеть кафе",
+        "address_name": "улица Примерная, 1",
+        "point": {"lat": 55.73541, "lon": 37.613844},
+        "rubrics": [
+          {"id": "161", "name": "Кафе", "kind": "primary"},
+          {"id": "1203", "name": "Доставка еды", "kind": "additional"}
+        ],
+        "org": {"branch_count": 19, "id": "70000001037762268"},
+        "schedule": {
+          "Mon": {"working_hours": [{"from": "11:00", "to": "22:00"}]},
+          "Sat": {"working_hours": [{"from": "10:00", "to": "23:00"}]}
+        }
+      },
+      {
+        "id": "70000001000000002",
+        "type": "branch",
+        "name": "Второе кафе",
+        "address_name": "проспект Образцовый, 42",
+        "point": {"lat": 55.75, "lon": 37.62},
+        "rubrics": [{"id": "161", "name": "Кафе", "kind": "primary"}],
+        "org": {"branch_count": 1, "id": "70000001000000999"}
+      }
+    ]
+  }
+}

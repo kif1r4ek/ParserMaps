@@ -1,0 +1,33 @@
+{
+  "meta": {"api_version": "3.0.22125", "code": 200, "issue_date": "20261119"},
+  "result": {
+    "items": [
+      {
+        "id": "70000001000000001_abcdef",
+        "type": "branch",
+        "name": "Тестовое кафе, сеть кафе",
+        "address_name": "улица Примерная, 1",
+        "point": {"lat": 55.73541, "lon": 37.613844},
+        "description": "Уютное кафе с европейской кухней в центре города.",
+        "rubrics": [{"id": "161", "name": "Кафе", "kind": "primary"}],
+        "org": {"branch_count": 19, "id": "70000001037762268"},
+        "schedule": {
+          "Mon": {"working_hours": [{"from": "11:00", "to": "22:00"}]},
+          "Tue": {"working_hours": [{"from": "11:00", "to": "22:00"}]}
+        },
+        "contact_groups": [
+          {
+            "contacts": [
+              {"type": "phone", "text": "+7 495 000 00 01", "value": "+74950000001"},
+              {"type": "phone", "text": "+7 495 000 00 02", "value": "+74950000002"},
+              {"type": "website", "text": "example-cafe.ru", "value": "http://link.2gis.ru/redirect"},
+              {"type": "email", "value": "info@example-cafe.ru"},
+              {"type": "vkontakte", "url": "https://vk.com/example_cafe"},
+              {"type": "telegram", "url": "https://t.me/example_cafe"}
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -189,7 +189,9 @@ class MainWindow(QWidget):
         from PySide6.QtWidgets import QApplication
 
         self.theme = theme
-        QApplication.instance().setStyleSheet(qss_for(theme))
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            app.setStyleSheet(qss_for(theme))
         self._save_theme(theme)
 
     def _load_theme(self) -> str:

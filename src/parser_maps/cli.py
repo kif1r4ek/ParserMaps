@@ -27,7 +27,9 @@ from parser_maps.sources.yandex.source import YandexSource
 from parser_maps.storage.db import Database
 
 if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
-    sys.stdout.reconfigure(encoding="utf-8")
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if callable(reconfigure):
+        reconfigure(encoding="utf-8")
 
 
 def _geo_repo() -> GeoRepository:
@@ -107,7 +109,11 @@ async def cmd_run(source_name: str, city_q: str, query: str, limit: int, policy:
 
 def main() -> None:
     logger.remove()
-    logger.add(lambda m: sys.stderr.write(m), level="WARNING")
+
+    def _sink(message: str) -> None:
+        sys.stderr.write(message)
+
+    logger.add(_sink, level="WARNING")
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
     g = sub.add_parser("geo")

@@ -15,7 +15,9 @@ class SearchQuery(Protocol):
 class MapSource(Protocol):
     name: SourceName
 
-    async def search(
+    # Асинхронный генератор: объявляется как обычный def, возвращающий AsyncIterator
+    # (реализации используют `async def ... yield`, что совместимо с этим контрактом).
+    def search(
         self,
         query: str,
         *,

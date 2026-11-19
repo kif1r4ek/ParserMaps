@@ -95,17 +95,17 @@ class _EngineThread(QThread):
             self._loop.call_soon_threadsafe(fn)
 
     def pause(self) -> None:
-        self._call(lambda: self._ctrl.pause())
+        self._call(lambda: self._ctrl.pause() if self._ctrl else None)
 
     def resume(self) -> None:
-        self._call(lambda: self._ctrl.resume())
+        self._call(lambda: self._ctrl.resume() if self._ctrl else None)
 
     def stop(self) -> None:
-        self._call(lambda: self._ctrl.stop())
+        self._call(lambda: self._ctrl.stop() if self._ctrl else None)
 
     def request_priority(self, source_ids: list[str]) -> None:
         def bump() -> None:
-            if hasattr(self._ctrl, "request_priority"):
+            if isinstance(self._ctrl, Orchestrator):
                 self._ctrl.request_priority(source_ids)
 
         self._call(bump)

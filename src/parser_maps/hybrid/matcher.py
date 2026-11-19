@@ -67,7 +67,7 @@ def score_pair(
 
     # Расстояние
     distance = None
-    if None not in (gis.lat, gis.lon, yandex.lat, yandex.lon):
+    if gis.lat is not None and gis.lon is not None and yandex.lat is not None and yandex.lon is not None:
         distance = haversine_m(gis.lat, gis.lon, yandex.lat, yandex.lon)
         comps["distance"] = max(0.0, 1.0 - distance / max_distance_m)
         weights["distance"] = _WEIGHTS["distance"]
@@ -102,7 +102,7 @@ def match_organizations(
     for i, g in enumerate(gis_orgs):
         for j, y in enumerate(yandex_orgs):
             # блокинг: если у обеих есть координаты и они далеко — пропускаем
-            if None not in (g.lat, g.lon, y.lat, y.lon):
+            if g.lat is not None and g.lon is not None and y.lat is not None and y.lon is not None:
                 if haversine_m(g.lat, g.lon, y.lat, y.lon) > max_distance_m:
                     continue
             ms = score_pair(g, y, country_code=country_code, max_distance_m=max_distance_m)

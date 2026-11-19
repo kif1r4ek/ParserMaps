@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, Qt
+from PySide6.QtCore import QAbstractTableModel, QModelIndex, QPersistentModelIndex, Qt
 
 from parser_maps.core.models import Organization
 from parser_maps.export.columns import COLUMNS
 from parser_maps.ui.filters import ResultFilter, apply_filter
+
+_Index = QModelIndex | QPersistentModelIndex
 
 
 class OrganizationsModel(QAbstractTableModel):
@@ -21,13 +23,13 @@ class OrganizationsModel(QAbstractTableModel):
         self._columns = COLUMNS
 
     # --- Qt API ---
-    def rowCount(self, parent: QModelIndex = QModelIndex()) -> int:  # noqa: B008
+    def rowCount(self, parent: _Index = QModelIndex()) -> int:  # noqa: B008
         return 0 if parent.isValid() else len(self._view)
 
-    def columnCount(self, parent: QModelIndex = QModelIndex()) -> int:  # noqa: B008
+    def columnCount(self, parent: _Index = QModelIndex()) -> int:  # noqa: B008
         return 0 if parent.isValid() else len(self._columns)
 
-    def data(self, index: QModelIndex, role: int = Qt.ItemDataRole.DisplayRole):
+    def data(self, index: _Index, role: int = Qt.ItemDataRole.DisplayRole):
         if not index.isValid() or role != Qt.ItemDataRole.DisplayRole:
             return None
         org = self._view[index.row()]

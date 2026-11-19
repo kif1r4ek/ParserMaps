@@ -169,4 +169,4 @@ class JobRepository:
         """Удалить организации старше срока хранения (FR-11). Возвращает число удалённых."""
         cutoff = datetime.now() - timedelta(days=retention_days)
         result = self.s.execute(delete(OrgSource).where(OrgSource.fetched_at < cutoff))
-        return result.rowcount or 0
+        return int(getattr(result, "rowcount", 0) or 0)

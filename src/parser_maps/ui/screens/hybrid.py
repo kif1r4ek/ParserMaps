@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 from parser_maps.export.hybrid_export import export_hybrid_csv, export_hybrid_xlsx
+from parser_maps.hybrid.runner import HybridRow
 from parser_maps.ui.hybrid_model import HybridModel
 
 
@@ -25,7 +26,7 @@ class HybridScreen(QWidget):
     def __init__(self) -> None:
         super().__init__()
         self.model = HybridModel()
-        self._all_rows = []
+        self._all_rows: list[HybridRow] = []
 
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 24, 24, 24)

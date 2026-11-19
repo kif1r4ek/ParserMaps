@@ -24,11 +24,14 @@ from PySide6.QtWidgets import (
 from parser_maps.core.models import Organization
 from parser_maps.export.exporter import export_csv, export_xlsx
 from parser_maps.ui.filters import ResultFilter
+from parser_maps.ui.job_controls import JobControls
 from parser_maps.ui.table_model import OrganizationsModel
 
 
 class ResultsScreen(QWidget):
     rowsVisible = Signal(list)  # source_id видимых строк — для приоритета P1
+    pauseRequested = Signal()
+    stopRequested = Signal()
 
     def __init__(self, model: OrganizationsModel) -> None:
         super().__init__()
@@ -42,7 +45,13 @@ class ResultsScreen(QWidget):
         title = QLabel("Результаты")
         title.setObjectName("H1")
         header.addWidget(title)
-        header.addStretch()
+        header.addSpacing(16)
+        # Управление идущей задачей прямо здесь: после «Запустить» приложение открывает этот экран.
+        self.controls = JobControls(hide_when_idle=True)
+        self.controls.pauseClicked.connect(self.pauseRequested)
+        self.controls.stopClicked.connect(self.stopRequested)
+        header.addWidget(self.controls, 1)
+        header.addSpacing(16)
         self.count = QLabel("0")
         self.count.setObjectName("Muted")
         header.addWidget(self.count)

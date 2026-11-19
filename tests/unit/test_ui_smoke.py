@@ -70,3 +70,58 @@ def test_main_window_constructs(qapp, tmp_path, monkeypatch) -> None:
     win._goto(1)
     assert win.stack.currentIndex() == 1
     win.close()
+
+
+class _StubService:
+    """Подмена JobService: фиксирует команды, движок не запускает."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.running = True
+
+    def pause(self) -> None:
+        self.calls.append("pause")
+
+    def resume(self) -> None:
+        self.calls.append("resume")
+
+    def stop(self) -> None:
+        self.calls.append("stop")
+
+    def shutdown(self) -> None:
+        self.calls.append("shutdown")
+
+
+def test_job_controls_on_results_screen(qapp, tmp_path) -> None:
+    from parser_maps.app.config import Settings
+    from parser_maps.ui.main_window import MainWindow
+
+    win = MainWindow(Settings(data_dir=tmp_path))
+    res, par = win.results.controls, win.parsing.controls
+    # без задачи кнопки на «Результатах» скрыты, на «Парсинге» — неактивны
+    assert res.stop_btn.isHidden() and not par.stop_btn.isEnabled()
+
+    stub = _StubService()
+    win.job_service = stub  # type: ignore[assignment]
+    win._set_job_state(running=True)
+    assert not res.stop_btn.isHidden() and res.stop_btn.isEnabled()
+    assert not win.parsing.start_btn.isEnabled()
+
+    res.pause_btn.click()  # пауза с экрана «Результаты»…
+    assert stub.calls == ["pause"]
+    assert par.pause_btn.text() == "Продолжить" == res.pause_btn.text()  # …видна и на «Парсинге»
+    par.pause_btn.click()  # продолжить — с другого экрана
+    assert stub.calls == ["pause", "resume"]
+    assert res.pause_btn.text() == "Пауза"
+
+    res.stop_btn.click()
+    res.stop_btn.click()  # повторное нажатие не шлёт второй стоп
+    assert stub.calls == ["pause", "resume", "stop"]
+    assert not res.stop_btn.isEnabled() and not par.pause_btn.isEnabled()
+    assert "Останавливаю" in res.status.text()
+
+    stub.running = False
+    win._on_finished(1)
+    assert res.stop_btn.isHidden() and win.parsing.start_btn.isEnabled()
+    assert res.status.text().startswith("Остановлено") and par.status.text().startswith("Остановлено")
+    win.close()

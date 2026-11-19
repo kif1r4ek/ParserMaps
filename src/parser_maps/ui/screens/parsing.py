@@ -8,7 +8,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QProgressBar,
     QPushButton,
     QRadioButton,
     QSpinBox,
@@ -21,6 +20,7 @@ from parser_maps.core.models import EnrichPolicy, Mode
 from parser_maps.geo.city_resolver import resolve_2gis
 from parser_maps.geo.repository import GeoRepository, LocalityHit
 from parser_maps.ui.geo_picker import GeoPicker
+from parser_maps.ui.job_controls import JobControls
 from parser_maps.ui.widgets import Card
 
 _MODES = [("2ГИС", Mode.TWOGIS, True), ("Яндекс Карты", Mode.YANDEX, True), ("Гибрид", Mode.HYBRID, True)]
@@ -109,34 +109,18 @@ class ParsingScreen(QWidget):
         niche_card.layout_box().addLayout(params_row)
         root.addWidget(niche_card)
 
-        # управление
+        # управление: «Запустить» + общий блок «Пауза / Стоп / статус» (состояние задаёт главное окно)
         ctrl = QHBoxLayout()
         self.start_btn = QPushButton("Запустить")
         self.start_btn.setObjectName("Primary")
         self.start_btn.clicked.connect(self._on_start)
-        self.pause_btn = QPushButton("Пауза")
-        self.pause_btn.setEnabled(False)
-        self.pause_btn.clicked.connect(self._on_pause)
-        self.stop_btn = QPushButton("Стоп")
-        self.stop_btn.setEnabled(False)
-        self.stop_btn.clicked.connect(self._on_stop)
+        self.controls = JobControls()
+        self.controls.pauseClicked.connect(self.pauseRequested)
+        self.controls.stopClicked.connect(self.stopRequested)
         ctrl.addWidget(self.start_btn)
-        ctrl.addWidget(self.pause_btn)
-        ctrl.addWidget(self.stop_btn)
-        ctrl.addStretch()
+        ctrl.addWidget(self.controls, 1)
         root.addLayout(ctrl)
-
-        self.progress = QProgressBar()
-        self.progress.setRange(0, 0)
-        self.progress.hide()
-        self.status = QLabel("")
-        self.status.setObjectName("Muted")
-        root.addWidget(self.progress)
-        root.addWidget(self.status)
         root.addStretch()
-
-        self._paused = False
-        self.stopping = False
 
     def _set_mode(self, mode: Mode) -> None:
         self.mode = mode
@@ -146,11 +130,11 @@ class ParsingScreen(QWidget):
 
     def _on_start(self) -> None:
         if self.locality is None:
-            self.status.setText("Выберите населённый пункт")
+            self.update_progress("Выберите населённый пункт")
             return
         query = self.niche.text().strip()
         if not query:
-            self.status.setText("Введите нишу (поисковый запрос)")
+            self.update_progress("Введите нишу (поисковый запрос)")
             return
         city = resolve_2gis(self.locality)
         policy = _POLICIES[self._policy_group.checkedId()][1]
@@ -169,30 +153,8 @@ class ParsingScreen(QWidget):
         self.set_running(True)
         self.startRequested.emit(spec, _SOURCE_NAME[self.mode], self.windows.value())
 
-    def _on_pause(self) -> None:
-        self._paused = not self._paused
-        self.pause_btn.setText("Продолжить" if self._paused else "Пауза")
-        self.pauseRequested.emit()
-
-    def _on_stop(self) -> None:
-        self.stopRequested.emit()
-
-    def set_stopping(self) -> None:
-        """«Стоп» нажат: сразу показать реакцию, не дожидаясь закрытия браузера."""
-        self.stopping = True
-        self.pause_btn.setEnabled(False)
-        self.stop_btn.setEnabled(False)
-        self.status.setText("Останавливаю… (закрываю браузер)")
-
     def set_running(self, running: bool) -> None:
-        self.stopping = False
         self.start_btn.setEnabled(not running)
-        self.pause_btn.setEnabled(running)
-        self.stop_btn.setEnabled(running)
-        self.progress.setVisible(running)
-        if not running:
-            self.pause_btn.setText("Пауза")
-            self._paused = False
 
     def update_progress(self, text: str) -> None:
-        self.status.setText(text)
+        self.controls.set_status(text)

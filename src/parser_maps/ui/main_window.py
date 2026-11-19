@@ -59,6 +59,11 @@ class MainWindow(QWidget):
         self.model = OrganizationsModel()
         self.job_service = JobService(settings)
 
+        # Состояние текущей задачи — единственный источник правды для кнопок на всех экранах
+        self._job_running = False
+        self._job_paused = False
+        self._job_stopping = False
+
         self._buffer: list[Organization] = []
         self._flush_timer = QTimer(self)
         self._flush_timer.setInterval(400)
@@ -115,8 +120,9 @@ class MainWindow(QWidget):
     # --- связи ---
     def _wire(self) -> None:
         self.parsing.startRequested.connect(self._on_start)
-        self.parsing.pauseRequested.connect(self._on_pause)
-        self.parsing.stopRequested.connect(self._on_stop)
+        for screen in (self.parsing, self.results):
+            screen.pauseRequested.connect(self._on_pause)
+            screen.stopRequested.connect(self._on_stop)
         self.results.rowsVisible.connect(self.job_service.request_priority)
         self.history.openJob.connect(self._open_job)
         self.settings_screen.themeChanged.connect(self._apply_theme)
@@ -131,36 +137,56 @@ class MainWindow(QWidget):
         self.model.set_orgs([])
         self._buffer.clear()
         self._flush_timer.start()
-        self._goto(1)  # Результаты — чтобы видеть стрим
+        self._goto(1)  # Результаты — чтобы видеть стрим (там же Пауза/Стоп)
         try:
             self.job_service.start(spec, source_name=source_name, windows=windows)
         except RuntimeError as exc:
-            self.parsing.update_progress(str(exc))
             self.parsing.set_running(False)
+            self._set_status(str(exc))
+            return
+        self._set_job_state(running=True)
+        self._set_status("Запускаю браузер…")
+
+    # --- состояние задачи на всех экранах ---
+    def _set_job_state(self, *, running: bool, paused: bool = False, stopping: bool = False) -> None:
+        self._job_running, self._job_paused, self._job_stopping = running, paused, stopping
+        self.parsing.set_running(running)
+        for c in (self.parsing.controls, self.results.controls):
+            c.set_state(running=running, paused=paused, stopping=stopping)
+
+    def _set_status(self, text: str) -> None:
+        for c in (self.parsing.controls, self.results.controls):
+            c.set_status(text)
 
     def _on_pause(self) -> None:
-        # ParsingScreen сам переключает надпись; здесь решаем pause/resume по состоянию
-        if self.parsing.pause_btn.text() == "Продолжить":
-            self.job_service.pause()
-        else:
+        if not self._job_running or self._job_stopping:
+            return
+        if self._job_paused:
             self.job_service.resume()
+            self._set_job_state(running=True, paused=False)
+            self._set_status("Продолжаю…")
+        else:
+            self.job_service.pause()
+            self._set_job_state(running=True, paused=True)
+            self._set_status("Пауза")
 
     def _on_stop(self) -> None:
-        if not self.job_service.running:
+        if not self.job_service.running or self._job_stopping:
             return
-        self.parsing.set_stopping()
+        self._set_job_state(running=True, paused=self._job_paused, stopping=True)
+        self._set_status("Останавливаю… (закрываю браузер)")
         self.job_service.stop()
 
     def _on_progress(self, p: Progress) -> None:
-        if self.job_service.stop_requested:
-            return  # не перетирать «Останавливаю…» прогрессом догорающих событий
+        if self._job_stopping or self._job_paused:
+            return  # не перетирать «Останавливаю…»/«Пауза» прогрессом догорающих событий
         if p.phase in (Phase.SEARCH, Phase.ENRICH):
-            self.parsing.update_progress(
-                f"{p.phase.value}: найдено {p.found}, обогащено {p.enriched}"
-                f" из {p.enrich_total}, {p.rate:.1f}/с"
+            stage = "Поиск" if p.phase is Phase.SEARCH else "Карточки"
+            self._set_status(
+                f"{stage}: найдено {p.found}, обогащено {p.enriched} из {p.enrich_total}, {p.rate:.1f}/с"
             )
-        elif p.phase is Phase.PAUSED:
-            self.parsing.update_progress("Пауза")
+        elif p.phase is Phase.PLANNING and p.message:
+            self._set_status(p.message)
 
     def _on_org(self, e: OrgFound) -> None:
         if isinstance(e.org, Organization):
@@ -178,17 +204,16 @@ class MainWindow(QWidget):
     def _on_finished(self, job_id: int) -> None:
         self._flush_buffer()
         self._flush_timer.stop()
-        stopped = self.parsing.stopping
-        self.parsing.set_running(False)
-        verb = "Остановлено" if stopped else "Готово"
-        self.parsing.update_progress(f"{verb}. Организаций: {len(self.model.all_orgs())}")
+        verb = "Остановлено" if self._job_stopping else "Готово"
+        self._set_job_state(running=False)
+        self._set_status(f"{verb}. Организаций: {len(self.model.all_orgs())}")
         self.history.reload()
 
     def _on_failed(self, msg: str) -> None:
         self._flush_buffer()
         self._flush_timer.stop()
-        self.parsing.set_running(False)
-        self.parsing.update_progress(f"Ошибка: {msg}")
+        self._set_job_state(running=False)
+        self._set_status(f"Ошибка: {msg}")
 
     def _purge_expired(self) -> None:
         """FR-11: удалить данные старше срока хранения (раз при старте приложения)."""
@@ -203,7 +228,7 @@ class MainWindow(QWidget):
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 — имя метода Qt
         """При закрытии окна остановить задачу и дождаться потока движка (браузер закрывается)."""
         if self.job_service.running:
-            self.parsing.set_stopping()
+            self._set_job_state(running=True, stopping=True)
             self.job_service.shutdown()
         self._flush_timer.stop()
         super().closeEvent(event)

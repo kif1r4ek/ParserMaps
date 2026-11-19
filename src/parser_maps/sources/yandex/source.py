@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from urllib.parse import quote
 
 from loguru import logger
@@ -73,10 +73,12 @@ class YandexSource:
         query: str,
         *,
         city_path: str,
+        city_name: str | None = None,  # не используется: Яндекс ищет по координатам пункта
+        country_code: str = "RU",
         lat: float | None = None,
         lon: float | None = None,
         max_items: int | None = None,
-    ) -> AsyncIterator[Organization]:
+    ) -> AsyncGenerator[Organization, None]:
         queue: asyncio.Queue[list[Organization]] = asyncio.Queue()
         total: int | None = None
 
@@ -96,49 +98,52 @@ class YandexSource:
 
         async with self.pool.acquire() as session:
             session.on_json(on_resp)
-            canonical = await self._canonical_search_url(session, query, lat, lon)
-            # Шаг 2: прямой канонический заход (здесь выдача приходит с телефонами и сайтами)
-            await self.limiter.acquire()
-            await session.page.goto(canonical, wait_until="domcontentloaded")
-            if session.captcha_seen.is_set():
-                await self._handle_captcha(session)
-            await asyncio.sleep(2.0)
-
-            seen: set[str] = set()
-            emitted = 0
-            idle = 0
-            # первый ответ часто приходит сам после загрузки; дальше — по прокрутке
-            while True:
+            try:
+                canonical = await self._canonical_search_url(session, query, lat, lon)
+                # Шаг 2: прямой канонический заход (здесь выдача приходит с телефонами и сайтами)
+                await self.limiter.acquire()
+                await session.page.goto(canonical, wait_until="domcontentloaded")
                 if session.captcha_seen.is_set():
                     await self._handle_captcha(session)
-                # забрать всё, что уже в очереди
-                drained = 0
-                while not queue.empty():
-                    for org in queue.get_nowait():
-                        if org.source_id in seen:
-                            continue
-                        seen.add(org.source_id)
-                        drained += 1
-                        emitted += 1
-                        yield org
-                        if max_items and emitted >= max_items:
-                            logger.info("Яндекс: достигнут лимит {}", max_items)
-                            return
-                if total is not None and emitted >= total:
-                    break
-                idle = idle + 1 if drained == 0 else 0
-                if idle >= _MAX_IDLE_SCROLLS:
-                    break
-                await self.limiter.acquire()
-                has_list = await session.page.evaluate(_SCROLL_JS)
-                if not has_list:
-                    # контейнер ещё не отрисован — подождём ответа
-                    try:
-                        batch = await asyncio.wait_for(queue.get(), timeout=8.0)
-                        await queue.put(batch)
-                    except TimeoutError:
-                        break
                 await asyncio.sleep(2.0)
+
+                seen: set[str] = set()
+                emitted = 0
+                idle = 0
+                # первый ответ часто приходит сам после загрузки; дальше — по прокрутке
+                while True:
+                    if session.captcha_seen.is_set():
+                        await self._handle_captcha(session)
+                    # забрать всё, что уже в очереди
+                    drained = 0
+                    while not queue.empty():
+                        for org in queue.get_nowait():
+                            if org.source_id in seen:
+                                continue
+                            seen.add(org.source_id)
+                            drained += 1
+                            emitted += 1
+                            yield org
+                            if max_items and emitted >= max_items:
+                                logger.info("Яндекс: достигнут лимит {}", max_items)
+                                return
+                    if total is not None and emitted >= total:
+                        break
+                    idle = idle + 1 if drained == 0 else 0
+                    if idle >= _MAX_IDLE_SCROLLS:
+                        break
+                    await self.limiter.acquire()
+                    has_list = await session.page.evaluate(_SCROLL_JS)
+                    if not has_list:
+                        # контейнер ещё не отрисован — подождём ответа
+                        try:
+                            batch = await asyncio.wait_for(queue.get(), timeout=8.0)
+                            await queue.put(batch)
+                        except TimeoutError:
+                            break
+                    await asyncio.sleep(2.0)
+            finally:
+                session.off_json(on_resp)
 
         logger.info("Яндекс поиск '{}' завершён: {} организаций (total={})", query, emitted, total)
 

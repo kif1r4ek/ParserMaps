@@ -56,6 +56,10 @@ class Settings(BaseSettings):
         return self.data_dir / "rate_state.json"
 
     @property
+    def twogis_projects_path(self) -> Path:
+        return self.data_dir / "twogis_projects.json"
+
+    @property
     def browser_profile_dir(self) -> Path:
         return self.data_dir / "browser_profile"
 

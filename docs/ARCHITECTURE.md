@@ -81,6 +81,10 @@ Token bucket + семафор параллельности. Успешные з�
 **ADR-7. Движок отделён от UI.**
 Движок парсинга — asyncio-цикл в отдельном потоке. С UI общается через очередь событий и Qt-сигналы.
 Интерфейс `JobService` позволяет позже вынести движок в отдельный процесс без изменений UI.
+*Стоп — жёсткий:* `Orchestrator.stop()` отменяет задачу поиска и воркеры обогащения (`CancelledError` прерывает
+любое ожидание в источнике: ответ карты, карточку, капчу); генератор поиска закрывается через `aclosing`
+и освобождает окно. Стоп во время запуска браузера отменяет сам запуск. `JobService` сообщает UI об окончании
+только по `QThread.finished` (браузер уже закрыт), при закрытии окна — `shutdown()` с ожиданием потока.
 
 **ADR-8. PyInstaller onedir + Inno Setup.**
 Chromium (~150 МБ) в onefile распаковывался бы при каждом запуске, поэтому выбран onedir. Установщик собирается сразу.
@@ -88,6 +92,20 @@ Chromium (~150 МБ) в onefile распаковывался бы при каж�
 (дерево `ms-playwright`). В сборке `parser_maps.app.resources` определяет корень ресурсов по `sys._MEIPASS`
 и выставляет `PLAYWRIGHT_BROWSERS_PATH` на встроенный Chromium — отдельная установка Playwright не нужна.
 `packaging/build.bat` оркеструет: зависимости → `geo.sqlite` → Chromium в `build/ms-playwright` → PyInstaller → Inno Setup.
+
+**ADR-13. Город 2GIS = «проект», определяется по координатам.**
+Свой проект в 2GIS есть только у крупных городов; посёлки и сёла входят в проект соседнего центра, а несуществующий
+слаг 2GIS молча перенаправляет в произвольный город (`2gis.ru/kolyvan` → Минск). Поэтому `TwoGisSource` открывает
+`2gis.{ru|kz|by}/?m=lon,lat/13` и берёт проект из итогового URL (кэш `twogis_projects.json`). Если проект не совпадает
+с пунктом, ищется «{ниша} {пункт}» внутри проекта и выдача фильтруется по `adm_div` (тип city/settlement)
+или близости ≤ 3 км к центру пункта (`sources/twogis/locality.py`). Домен страны 2GIS (kz/by) берётся из проекта
+и используется в ссылках на карточки.
+
+**ADR-14. Логи и обслуживание базы.**
+Лог — файл `%LOCALAPPDATA%\ParserMaps\logs\parser_maps_YYYY-MM-DD.log` (ротация 10 МБ, хранение 14 дней,
+`diagnose=False` — без значений переменных, там могут быть контакты), плюс перехват необработанных исключений.
+При старте UI удаляются организации и задачи старше `retention_days` (FR-11). Сырой ответ источника
+кладётся в `Organization.raw`, оркестратор пишет его в `raw_json_zstd` и сразу освобождает из памяти.
 
 **ADR-12. Миграции схемы: аддитивная авто-миграция, Alembic — по необходимости.**
 Для десктопа почти все изменения схемы аддитивны (новая колонка). `storage/db.py` при старте сверяет модель с таблицами
@@ -140,11 +158,12 @@ flowchart LR
 Контракт источника:
 
 ```python
-class MapSource(Protocol):
+class MapSource(Protocol):               # src/parser_maps/sources/base.py
     name: SourceName                       # "2gis" | "yandex"
-    async def search(self, query: NicheQuery, tile: Tile) -> AsyncIterator[RawOrg]: ...
-    async def enrich(self, org: RawOrg) -> RawOrg: ...
-    def to_card_url(self, source_id: str) -> str: ...
+    def search(self, query: str, *, city_path: str, city_name: str | None, country_code: str,
+               lat: float | None, lon: float | None,
+               max_items: int | None) -> AsyncGenerator[Organization, None]: ...  # org.raw = сырой JSON
+    async def enrich(self, org: Organization) -> Organization: ...
 ```
 
 ## 6. Конвейер задачи

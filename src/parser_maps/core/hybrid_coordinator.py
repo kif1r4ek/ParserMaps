@@ -19,8 +19,7 @@ from parser_maps.core.models import Mode, Organization
 from parser_maps.core.orchestrator import Orchestrator
 from parser_maps.core.ratestore import RateStore
 from parser_maps.hybrid.runner import build_hybrid_rows
-from parser_maps.sources.twogis.source import TwoGisSource
-from parser_maps.sources.yandex.source import YandexSource
+from parser_maps.sources.factory import make_source
 from parser_maps.storage.db import Database
 from parser_maps.storage.repository import JobRepository, row_to_org
 
@@ -43,6 +42,7 @@ class HybridCoordinator:
         self.store = store or RateStore(settings.rate_state_path)
         self.on_event = on_event or (lambda e: None)
         self._orchestrators: list[Orchestrator] = []
+        self._stopped = False
         # Делим окна пула между двумя источниками (минимум по одному на источник).
         self._workers_per_source = max(1, pool.size // 2)
 
@@ -55,6 +55,7 @@ class HybridCoordinator:
             o.resume()
 
     def stop(self) -> None:
+        self._stopped = True
         for o in self._orchestrators:
             o.stop()
 
@@ -69,14 +70,14 @@ class HybridCoordinator:
                 within_days=self.settings.snapshot_fresh_days,
                 need_items=spec.max_items,
             )
+        if self._stopped:
+            return []
         if cached is not None:
             logger.info("Гибрид: {} из кэша снимков ({} организаций)", source_name, len(cached))
             self.on_event(Progress(Phase.PLANNING, message=f"{source_name}: из кэша ({len(cached)})"))
             return cached
 
-        limiter = self.store.make_limiter(source_name)
-        source = YandexSource(self.pool, limiter) if source_name == "yandex" \
-            else TwoGisSource(self.pool, limiter)
+        source = make_source(source_name, self.pool, self.store, self.settings)
         sub = JobSpec(
             mode=Mode(source_name),
             query=spec.query,

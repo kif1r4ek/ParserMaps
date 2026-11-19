@@ -123,6 +123,7 @@ def parse_item(item: dict[str, Any]) -> Organization:
         description=item.get("description") or None,
         rubrics=rubrics,
         branch_count=(item.get("org") or {}).get("branch_count"),
+        raw=item,
     )
     _parse_contacts(item, org)
     org.working_hours = _parse_schedule(item.get("schedule"))

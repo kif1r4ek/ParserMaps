@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from typing import Protocol
 
 from parser_maps.core.models import Organization, SourceName
@@ -15,20 +15,25 @@ class SearchQuery(Protocol):
 class MapSource(Protocol):
     name: SourceName
 
-    # Асинхронный генератор: объявляется как обычный def, возвращающий AsyncIterator
+    # Асинхронный генератор: объявляется как обычный def, возвращающий AsyncGenerator
     # (реализации используют `async def ... yield`, что совместимо с этим контрактом).
     def search(
         self,
         query: str,
         *,
         city_path: str,
+        city_name: str | None = None,
+        country_code: str = "RU",
         lat: float | None = None,
         lon: float | None = None,
         max_items: int | None = None,
-    ) -> AsyncIterator[Organization]:
+    ) -> AsyncGenerator[Organization, None]:
         """Фаза 1: листать выдачу, отдавать организации по мере поступления (стриминг).
 
-        city_path — слаг города (2ГИС). lat/lon — координаты пункта (Яндекс ищет по ним).
+        city_path — слаг-догадка города (2ГИС), city_name — название пункта, country_code — RU/KZ/BY,
+        lat/lon — координаты пункта (по ним 2ГИС определяет проект, Яндекс — область поиска).
+        Организации отдаются с заполненным Organization.raw (сырой ответ источника).
+        Остановка — отменой задачи (CancelledError): реализация обязана освобождать окно в finally.
         """
         ...
 

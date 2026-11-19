@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from html import escape
 from pathlib import Path
 
 from PySide6.QtCore import QItemSelection, Signal
@@ -138,22 +139,30 @@ class ResultsScreen(QWidget):
 
 
 def _org_html(o: Organization) -> str:
-    def line(label: str, value: str) -> str:
-        return f"<p style='margin:4px 0'><b>{label}:</b> {value}</p>" if value else ""
+    """HTML панели деталей. Все значения из карт экранируются (в названиях бывают <, &, кавычки)."""
 
-    phones = ", ".join(p.value for p in o.phones)
-    sites = "<br>".join(f"<a href='{w.value}'>{w.value}</a>" for w in o.websites)
-    socials = ", ".join(f"{s.label}: {s.value}" for s in o.socials)
-    emails = ", ".join(e.value for e in o.emails)
+    def e(text: str | None) -> str:
+        return escape(text or "", quote=True)
+
+    def line(label: str, value_html: str) -> str:
+        return f"<p style='margin:4px 0'><b>{label}:</b> {value_html}</p>" if value_html else ""
+
+    def link(url: str, text: str | None = None) -> str:
+        return f"<a href=\"{e(url)}\">{e(text or url)}</a>"
+
+    phones = ", ".join(e(p.value) for p in o.phones)
+    sites = "<br>".join(link(w.value) for w in o.websites)
+    socials = ", ".join(f"{e(s.label)}: {e(s.value)}" for s in o.socials)
+    emails = ", ".join(e(m.value) for m in o.emails)
     return (
-        f"<h3 style='margin:0 0 8px 0'>{o.name}</h3>"
-        + line("Источник", str(o.source))
-        + line("Адрес", o.address or "")
+        f"<h3 style='margin:0 0 8px 0'>{e(o.name)}</h3>"
+        + line("Источник", e(str(o.source)))
+        + line("Адрес", e(o.address))
         + line("Телефоны", phones)
         + line("Сайт", sites)
         + line("Email", emails)
         + line("Соцсети", socials)
-        + line("Рубрики", ", ".join(o.rubrics))
-        + line("Описание", o.description or "")
-        + f"<p style='margin:8px 0'><a href='{o.card_url}'>Открыть карточку →</a></p>"
+        + line("Рубрики", e(", ".join(o.rubrics)))
+        + line("Описание", e(o.description))
+        + f"<p style='margin:8px 0'>{link(o.card_url, 'Открыть карточку →')}</p>"
     )

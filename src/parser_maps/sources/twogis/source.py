@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from urllib.parse import quote
 
 from loguru import logger
@@ -17,6 +17,14 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from parser_maps.browser.pool import BrowserPool, BrowserSession
 from parser_maps.core.models import Organization, SourceName
 from parser_maps.core.ratelimit import AdaptiveRateLimiter
+from parser_maps.sources.twogis.locality import (
+    ProjectCache,
+    TwoGisProject,
+    coords_url,
+    domain_for,
+    item_in_locality,
+    project_from_url,
+)
 from parser_maps.sources.twogis.parse import parse_item, parse_search_page
 
 _SEARCH_MARKER = "catalog.api.2gis.ru/3.0/items?"
@@ -56,9 +64,16 @@ _CARD_READY_JS = """(id) => {
 class TwoGisSource:
     name = SourceName.TWOGIS
 
-    def __init__(self, pool: BrowserPool, limiter: AdaptiveRateLimiter | None = None) -> None:
+    def __init__(
+        self,
+        pool: BrowserPool,
+        limiter: AdaptiveRateLimiter | None = None,
+        *,
+        projects: ProjectCache | None = None,
+    ) -> None:
         self.pool = pool
         self.limiter = limiter or AdaptiveRateLimiter()
+        self.projects = projects or ProjectCache(None)
 
     async def _read_json(self, resp: Response) -> dict | None:
         try:
@@ -97,18 +112,55 @@ class TwoGisSource:
             await asyncio.sleep(0.15)
         return []
 
+    async def _resolve_project(
+        self,
+        session: BrowserSession,
+        *,
+        city_path: str,
+        country_code: str,
+        lat: float | None,
+        lon: float | None,
+    ) -> TwoGisProject:
+        """Проект 2GIS, покрывающий пункт: по координатам (с кэшем), иначе — догадка city_path."""
+        domain = domain_for(country_code)
+        fallback = TwoGisProject(domain, city_path)
+        if lat is None or lon is None:
+            return fallback
+        key = ProjectCache.key(country_code, lat, lon)
+        cached = self.projects.get(key)
+        if cached:
+            return cached
+        await self.limiter.acquire()
+        await session.page.goto(coords_url(domain, lat, lon), wait_until="domcontentloaded")
+        if session.captcha_seen.is_set():
+            await self._handle_captcha(session)
+        # Перенаправление на проект выполняет клиентский JS — ждём, пока в пути появится слаг.
+        for _ in range(50):
+            project = project_from_url(session.page.url)
+            if project:
+                self.projects.set(key, project)
+                logger.info("2GIS: пункт {} → проект {}", key, project.base_url)
+                return project
+            await asyncio.sleep(0.2)
+        logger.warning("2GIS: не удалось определить проект по координатам, беру {}", city_path)
+        return fallback
+
     async def search(
         self,
         query: str,
         *,
         city_path: str,
-        lat: float | None = None,  # не используется 2ГИС (ищет по слагу города)
+        city_name: str | None = None,
+        country_code: str = "RU",
+        lat: float | None = None,
         lon: float | None = None,
         max_items: int | None = None,
-    ) -> AsyncIterator[Organization]:
+    ) -> AsyncGenerator[Organization, None]:
         """Фаза 1: листать выдачу, отдавать организации по мере поступления.
 
-        city_path — часть URL 2GIS, например 'moscow'. query — поисковый запрос/ниша.
+        city_path — догадка слага по имени пункта ('moscow'). Если проект по координатам другой
+        (посёлок/село в проекте соседнего города), ищем «{query} {city_name}» в проекте и
+        оставляем только организации этого пункта.
         """
         queue: asyncio.Queue[list[Organization]] = asyncio.Queue()
         total: int | None = None
@@ -131,57 +183,74 @@ class TwoGisSource:
             self.limiter.on_success()
             await queue.put(orgs)
 
-        def _emit(org: Organization) -> Organization | None:
-            if org.source_id in seen or not org.source_id:
-                return None
-            seen.add(org.source_id)
-            return org
-
         async with self.pool.acquire() as session:
             session.on_json(on_resp)
-            base = f"https://2gis.ru/{city_path}/search/{quote(query)}"
-            await self.limiter.acquire()
-            await session.page.goto(base, wait_until="domcontentloaded")
-            if session.captcha_seen.is_set():
-                await self._handle_captcha(session)
+            try:
+                project = await self._resolve_project(
+                    session, city_path=city_path, country_code=country_code, lat=lat, lon=lon
+                )
+                inner = project.slug != city_path and bool(city_name)
+                text = f"{query} {city_name}" if inner else query
 
-            emitted = 0
-            # Страница 1 — из состояния страницы (SSR, без API-вызова).
-            # Состояние наполняется JS уже после domcontentloaded (особенно на свежем профиле),
-            # поэтому ждём появления профилей до чтения.
-            raw_items = await self._wait_page1(session)
-            for raw in raw_items:
-                org = _emit(parse_item(raw))
-                if org:
-                    emitted += 1
-                    yield org
-                    if max_items and emitted >= max_items:
-                        return
+                def accept(org: Organization) -> bool:
+                    if not org.source_id or org.source_id in seen:
+                        return False
+                    seen.add(org.source_id)
+                    if project.domain != "ru":  # ссылка на карточку в домене страны (2gis.kz/2gis.by)
+                        org.card_url = f"https://2gis.{project.domain}/firm/{org.source_id}"
+                    if inner and city_name:
+                        return item_in_locality(org.raw or {}, name=city_name, lat=lat, lon=lon)
+                    return True
 
-            # Страницы 2..N — клик по номеру, затем ожидание ответа /3.0/items
-            page_no = 1
-            while total is None or emitted < total:
+                if inner:
+                    logger.info("2GIS: «{}» внутри проекта {} — фильтр по пункту", city_name, project.slug)
+                base = f"{project.base_url}/search/{quote(text)}"
+                await self.limiter.acquire()
+                await session.page.goto(base, wait_until="domcontentloaded")
                 if session.captcha_seen.is_set():
                     await self._handle_captcha(session)
-                page_no += 1
-                nxt = session.page.locator(f"a[href*='/page/{page_no}']").first
-                if not await nxt.count():
-                    logger.info("Ссылка на страницу {} не найдена — конец выдачи", page_no)
-                    break
-                await self.limiter.acquire()
-                await nxt.click()
-                try:
-                    orgs = await asyncio.wait_for(queue.get(), timeout=_RESPONSE_TIMEOUT)
-                except TimeoutError:
-                    logger.info("Нет ответа для страницы {} — останавливаюсь", page_no)
-                    break
-                for raw_org in orgs:
-                    org = _emit(raw_org)
-                    if org:
+
+                received = 0  # элементов выдачи (включая отсеянные фильтром пункта)
+                emitted = 0
+                # Страница 1 — из состояния страницы (SSR, без API-вызова).
+                # Состояние наполняется JS уже после domcontentloaded (особенно на свежем профиле),
+                # поэтому ждём появления профилей до чтения.
+                raw_items = await self._wait_page1(session)
+                for raw in raw_items:
+                    received += 1
+                    org = parse_item(raw)
+                    if accept(org):
                         emitted += 1
                         yield org
                         if max_items and emitted >= max_items:
                             return
+
+                # Страницы 2..N — клик по номеру, затем ожидание ответа /3.0/items
+                page_no = 1
+                while total is None or received < total:
+                    if session.captcha_seen.is_set():
+                        await self._handle_captcha(session)
+                    page_no += 1
+                    nxt = session.page.locator(f"a[href*='/page/{page_no}']").first
+                    if not await nxt.count():
+                        logger.info("Ссылка на страницу {} не найдена — конец выдачи", page_no)
+                        break
+                    await self.limiter.acquire()
+                    await nxt.click()
+                    try:
+                        orgs = await asyncio.wait_for(queue.get(), timeout=_RESPONSE_TIMEOUT)
+                    except TimeoutError:
+                        logger.info("Нет ответа для страницы {} — останавливаюсь", page_no)
+                        break
+                    for org in orgs:
+                        received += 1
+                        if accept(org):
+                            emitted += 1
+                            yield org
+                            if max_items and emitted >= max_items:
+                                return
+            finally:
+                session.off_json(on_resp)
 
         logger.info("2GIS поиск '{}' завершён: {} организаций (total={})", query, emitted, total)
 
@@ -213,7 +282,8 @@ class TwoGisSource:
             return org
         card = parse_item(raw)
         self.limiter.on_success()
-        # сохраняем координаты/рубрики из списка, если в карточке их нет
+        # ссылка (в домене страны), координаты и рубрики — из списка, если в карточке их нет
+        card.card_url = org.card_url
         card.lat = card.lat or org.lat
         card.lon = card.lon or org.lon
         if not card.rubrics:

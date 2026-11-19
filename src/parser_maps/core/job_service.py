@@ -2,11 +2,16 @@
 
 UI общается с движком только через сигналы и методы этого класса (ADR-7). Пауза/стоп
 передаются в asyncio-поток потокобезопасно через call_soon_threadsafe.
+
+Жизненный цикл: JobService держит ссылку на поток до сигнала QThread.finished (поток полностью
+завершился, браузер закрыт) и только тогда сообщает UI об окончании — иначе Qt уничтожил бы
+работающий поток, а повторный «Запустить» наткнулся бы на ещё занятый профиль браузера.
 """
 
 from __future__ import annotations
 
 import asyncio
+import threading
 
 from loguru import logger
 from PySide6.QtCore import QObject, QThread, Signal
@@ -19,25 +24,14 @@ from parser_maps.core.job import JobSpec
 from parser_maps.core.models import Mode
 from parser_maps.core.orchestrator import Orchestrator
 from parser_maps.core.ratestore import RateStore
-from parser_maps.sources.twogis.source import TwoGisSource
-from parser_maps.sources.yandex.source import YandexSource
+from parser_maps.sources.factory import make_source
 from parser_maps.storage.db import Database
-
-
-def _make_source(name: str, pool: BrowserPool, store: RateStore):  # noqa: ANN202
-    if name == "2gis":
-        return TwoGisSource(pool, store.make_limiter("2gis"))
-    if name == "yandex":
-        return YandexSource(pool, store.make_limiter("yandex"))
-    raise ValueError(f"Источник пока не поддержан: {name}")
 
 
 class _EngineThread(QThread):
     progress = Signal(object)  # Progress
     org_event = Signal(object)  # OrgFound
     hybrid_ready = Signal(object)  # HybridReady
-    finished_job = Signal(int)  # job_id (-1 для Гибрида)
-    failed = Signal(str)
 
     def __init__(self, settings: Settings, spec: JobSpec, source_name: str, windows: int) -> None:
         super().__init__()
@@ -46,14 +40,22 @@ class _EngineThread(QThread):
         self._source_name = source_name
         self._windows = max(1, windows)
         self._loop: asyncio.AbstractEventLoop | None = None
+        self._main_task: asyncio.Task[None] | None = None
         self._ctrl: Orchestrator | HybridCoordinator | None = None
+        self._lock = threading.Lock()
+        self.stop_requested = False
+        # Итог (читается в UI-потоке после QThread.finished)
+        self.job_id: int = -1
+        self.error: str | None = None
 
     def run(self) -> None:  # выполняется в отдельном потоке
         try:
             asyncio.run(self._main())
+        except asyncio.CancelledError:
+            logger.info("Задача остановлена до начала парсинга")
         except Exception as exc:  # noqa: BLE001
             logger.exception("Движок упал: {}", exc)
-            self.failed.emit(str(exc))
+            self.error = str(exc) or exc.__class__.__name__
 
     def _on_event(self, e: object) -> None:
         if isinstance(e, Progress):
@@ -64,35 +66,46 @@ class _EngineThread(QThread):
             self.org_event.emit(e)
 
     async def _main(self) -> None:
-        self._loop = asyncio.get_running_loop()
+        with self._lock:
+            if self.stop_requested:
+                return
+            self._loop = asyncio.get_running_loop()
+            self._main_task = asyncio.current_task()
         self._settings.ensure_dirs()
         pool = BrowserPool(
             self._settings.browser_profile_dir,
             size=self._windows,
             block_resources=self._settings.block_resources,
         )
-        await pool.start()
-        db = Database(self._settings.db_path)
-        store = RateStore(self._settings.rate_state_path)
         try:
+            await pool.start()
+            db = Database(self._settings.db_path)
+            store = RateStore(self._settings.rate_state_path)
+            ctrl: Orchestrator | HybridCoordinator
             if self._spec.mode is Mode.HYBRID:
-                self._ctrl = HybridCoordinator(
-                    self._settings, pool, db, store=store, on_event=self._on_event
-                )
-                await self._ctrl.run(self._spec)
-                self.finished_job.emit(-1)
+                ctrl = HybridCoordinator(self._settings, pool, db, store=store, on_event=self._on_event)
             else:
-                source = _make_source(self._source_name, pool, store)
-                self._ctrl = Orchestrator(source, db, enrich_workers=self._windows, on_event=self._on_event)
-                job_id = await self._ctrl.run(self._spec)
-                self.finished_job.emit(job_id)
+                source = make_source(self._source_name, pool, store, self._settings)
+                ctrl = Orchestrator(source, db, enrich_workers=self._windows, on_event=self._on_event)
+            self._ctrl = ctrl
+            if self.stop_requested:  # «Стоп» пришёл, пока запускался браузер
+                ctrl.stop()
+            if isinstance(ctrl, Orchestrator):
+                self.job_id = await ctrl.run(self._spec)
+            else:
+                await ctrl.run(self._spec)
         finally:
             await pool.close()
 
     # --- потокобезопасное управление ---
     def _call(self, fn) -> None:  # noqa: ANN001
-        if self._loop and self._ctrl:
-            self._loop.call_soon_threadsafe(fn)
+        with self._lock:
+            loop = self._loop
+        if loop is not None and not loop.is_closed():
+            try:
+                loop.call_soon_threadsafe(fn)
+            except RuntimeError:  # цикл уже закрыт — задача и так завершилась
+                pass
 
     def pause(self) -> None:
         self._call(lambda: self._ctrl.pause() if self._ctrl else None)
@@ -101,7 +114,16 @@ class _EngineThread(QThread):
         self._call(lambda: self._ctrl.resume() if self._ctrl else None)
 
     def stop(self) -> None:
-        self._call(lambda: self._ctrl.stop() if self._ctrl else None)
+        with self._lock:
+            self.stop_requested = True
+
+        def do_stop() -> None:
+            if self._ctrl is not None:
+                self._ctrl.stop()
+            elif self._main_task is not None:
+                self._main_task.cancel()  # ещё запускается браузер — прерываем запуск
+
+        self._call(do_stop)
 
     def request_priority(self, source_ids: list[str]) -> None:
         def bump() -> None:
@@ -117,7 +139,7 @@ class JobService(QObject):
     progress = Signal(object)
     org_event = Signal(object)
     hybrid_ready = Signal(object)
-    finished = Signal(int)
+    finished = Signal(int)  # job_id (-1 для Гибрида и остановленной до старта задачи)
     failed = Signal(str)
 
     def __init__(self, settings: Settings) -> None:
@@ -127,7 +149,11 @@ class JobService(QObject):
 
     @property
     def running(self) -> bool:
-        return self._thread is not None and self._thread.isRunning()
+        return self._thread is not None
+
+    @property
+    def stop_requested(self) -> bool:
+        return self._thread is not None and self._thread.stop_requested
 
     def start(self, spec: JobSpec, *, source_name: str, windows: int = 1) -> None:
         if self.running:
@@ -136,8 +162,7 @@ class JobService(QObject):
         t.progress.connect(self.progress)
         t.org_event.connect(self.org_event)
         t.hybrid_ready.connect(self.hybrid_ready)
-        t.finished_job.connect(self._on_finished)
-        t.failed.connect(self._on_failed)
+        t.finished.connect(self._on_thread_finished)
         self._thread = t
         t.start()
 
@@ -157,10 +182,21 @@ class JobService(QObject):
         if self._thread:
             self._thread.request_priority(source_ids)
 
-    def _on_finished(self, job_id: int) -> None:
-        self.finished.emit(job_id)
-        self._thread = None
+    def shutdown(self, timeout_ms: int = 20000) -> None:
+        """Остановить задачу и дождаться потока (при закрытии приложения)."""
+        t = self._thread
+        if t is None:
+            return
+        t.stop()
+        if not t.wait(timeout_ms):
+            logger.warning("Поток движка не завершился за {} мс", timeout_ms)
 
-    def _on_failed(self, msg: str) -> None:
-        self.failed.emit(msg)
+    def _on_thread_finished(self) -> None:
+        t = self._thread
+        if t is None:
+            return
         self._thread = None
+        if t.error is not None:
+            self.failed.emit(t.error)
+        else:
+            self.finished.emit(t.job_id)

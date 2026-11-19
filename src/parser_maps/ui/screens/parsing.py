@@ -136,6 +136,7 @@ class ParsingScreen(QWidget):
         root.addStretch()
 
         self._paused = False
+        self.stopping = False
 
     def _set_mode(self, mode: Mode) -> None:
         self.mode = mode
@@ -176,7 +177,15 @@ class ParsingScreen(QWidget):
     def _on_stop(self) -> None:
         self.stopRequested.emit()
 
+    def set_stopping(self) -> None:
+        """«Стоп» нажат: сразу показать реакцию, не дожидаясь закрытия браузера."""
+        self.stopping = True
+        self.pause_btn.setEnabled(False)
+        self.stop_btn.setEnabled(False)
+        self.status.setText("Останавливаю… (закрываю браузер)")
+
     def set_running(self, running: bool) -> None:
+        self.stopping = False
         self.start_btn.setEnabled(not running)
         self.pause_btn.setEnabled(running)
         self.stop_btn.setEnabled(running)

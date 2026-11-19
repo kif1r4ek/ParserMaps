@@ -5,7 +5,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from loguru import logger
 from PySide6.QtCore import QTimer
+from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
     QButtonGroup,
     QHBoxLayout,
@@ -53,6 +55,7 @@ class MainWindow(QWidget):
 
         self.geo = GeoRepository(_geo_path(settings))
         self.db = Database(settings.db_path)
+        self._purge_expired()
         self.model = OrganizationsModel()
         self.job_service = JobService(settings)
 
@@ -113,7 +116,7 @@ class MainWindow(QWidget):
     def _wire(self) -> None:
         self.parsing.startRequested.connect(self._on_start)
         self.parsing.pauseRequested.connect(self._on_pause)
-        self.parsing.stopRequested.connect(self.job_service.stop)
+        self.parsing.stopRequested.connect(self._on_stop)
         self.results.rowsVisible.connect(self.job_service.request_priority)
         self.history.openJob.connect(self._open_job)
         self.settings_screen.themeChanged.connect(self._apply_theme)
@@ -142,7 +145,15 @@ class MainWindow(QWidget):
         else:
             self.job_service.resume()
 
+    def _on_stop(self) -> None:
+        if not self.job_service.running:
+            return
+        self.parsing.set_stopping()
+        self.job_service.stop()
+
     def _on_progress(self, p: Progress) -> None:
+        if self.job_service.stop_requested:
+            return  # не перетирать «Останавливаю…» прогрессом догорающих событий
         if p.phase in (Phase.SEARCH, Phase.ENRICH):
             self.parsing.update_progress(
                 f"{p.phase.value}: найдено {p.found}, обогащено {p.enriched}"
@@ -167,8 +178,10 @@ class MainWindow(QWidget):
     def _on_finished(self, job_id: int) -> None:
         self._flush_buffer()
         self._flush_timer.stop()
+        stopped = self.parsing.stopping
         self.parsing.set_running(False)
-        self.parsing.update_progress(f"Готово. Организаций: {self.model.rowCount()}")
+        verb = "Остановлено" if stopped else "Готово"
+        self.parsing.update_progress(f"{verb}. Организаций: {len(self.model.all_orgs())}")
         self.history.reload()
 
     def _on_failed(self, msg: str) -> None:
@@ -176,6 +189,24 @@ class MainWindow(QWidget):
         self._flush_timer.stop()
         self.parsing.set_running(False)
         self.parsing.update_progress(f"Ошибка: {msg}")
+
+    def _purge_expired(self) -> None:
+        """FR-11: удалить данные старше срока хранения (раз при старте приложения)."""
+        try:
+            with self.db.session() as s:
+                n = JobRepository(s).purge_expired(self.settings.retention_days)
+            if n:
+                logger.info("Очистка базы: удалено {} записей старше {} дн.", n, self.settings.retention_days)
+        except Exception as exc:  # noqa: BLE001 — очистка не должна мешать запуску
+            logger.exception("Очистка базы не удалась: {}", exc)
+
+    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 — имя метода Qt
+        """При закрытии окна остановить задачу и дождаться потока движка (браузер закрывается)."""
+        if self.job_service.running:
+            self.parsing.set_stopping()
+            self.job_service.shutdown()
+        self._flush_timer.stop()
+        super().closeEvent(event)
 
     def _open_job(self, job_id: int) -> None:
         with self.db.session() as s:

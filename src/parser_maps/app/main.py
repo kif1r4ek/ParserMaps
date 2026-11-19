@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 
 from parser_maps.app.config import get_settings
+from parser_maps.app.logging_setup import setup_logging
 from parser_maps.app.resources import setup_playwright_env
 
 
@@ -18,6 +19,7 @@ def main() -> int:
 
     settings = get_settings()
     settings.ensure_dirs()
+    setup_logging(settings)
 
     app = QApplication(sys.argv)
     app.setApplicationName("ParserMaps")

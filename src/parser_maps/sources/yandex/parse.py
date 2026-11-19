@@ -82,6 +82,7 @@ def parse_item(item: dict[str, Any]) -> Organization:
         socials=_socials(item.get("socialLinks")),
         working_hours=_parse_hours(item.get("workingTime"), item.get("workingTimeText")),
         enriched=False,  # «Об организации»/email появятся при обогащении карточки
+        raw=item,
     )
     return org
 

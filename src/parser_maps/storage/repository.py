@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import zstandard as zstd
@@ -166,7 +166,13 @@ class JobRepository:
         return None
 
     def purge_expired(self, retention_days: int) -> int:
-        """Удалить организации старше срока хранения (FR-11). Возвращает число удалённых."""
-        cutoff = datetime.now() - timedelta(days=retention_days)
+        """Удалить данные старше срока хранения (FR-11): организации и сами задачи.
+
+        Возвращает число удалённых организаций. Незавершённые задачи (running) не трогаем.
+        fetched_at/created_at пишутся SQLite-шным CURRENT_TIMESTAMP (UTC), поэтому и порог — в UTC.
+        """
+        cutoff = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=retention_days)
         result = self.s.execute(delete(OrgSource).where(OrgSource.fetched_at < cutoff))
-        return int(getattr(result, "rowcount", 0) or 0)
+        orgs = int(getattr(result, "rowcount", 0) or 0)
+        self.s.execute(delete(Job).where(Job.created_at < cutoff, Job.status != "running"))
+        return orgs

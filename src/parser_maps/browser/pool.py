@@ -34,6 +34,8 @@ _BLOCKED_HOST_HINTS = (
 # Далеко за пределами любого экрана
 _OFFSCREEN_ARGS = ["--window-position=-32000,-32000", "--window-size=1400,900"]
 
+_CLOSE_TIMEOUT = 15.0  # с
+
 ResponseHandler = Callable[[Response], Awaitable[None]]
 
 
@@ -72,6 +74,11 @@ class BrowserSession:
     def on_json(self, handler: ResponseHandler) -> None:
         """Подписать обработчик на каждый ответ (handler сам решает, интересен ли URL)."""
         self._handlers.append(handler)
+
+    def off_json(self, handler: ResponseHandler) -> None:
+        """Отписать обработчик (иначе он продолжит реагировать на ответы следующих задач в этом окне)."""
+        if handler in self._handlers:
+            self._handlers.remove(handler)
 
     async def setup(self) -> None:
         await self.context.route("**/*", self._route)
@@ -141,8 +148,18 @@ class BrowserPool:
         return list(self._sessions)
 
     async def close(self) -> None:
+        """Закрыть окна и драйвер. Не зависает дольше _CLOSE_TIMEOUT (иначе «Стоп» ждал бы браузер)."""
+        timeout = _CLOSE_TIMEOUT
         if self._context:
-            await self._context.close()
+            try:
+                await asyncio.wait_for(self._context.close(), timeout=timeout)
+            except Exception as exc:  # noqa: BLE001 — таймаут/закрытое окно: драйвер добьёт процесс
+                logger.warning("Контекст браузера не закрылся штатно: {}", exc)
+            self._context = None
         if self._pw:
-            await self._pw.stop()
+            try:
+                await asyncio.wait_for(self._pw.stop(), timeout=timeout)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Драйвер Playwright не остановился штатно: {}", exc)
+            self._pw = None
         logger.info("Браузерный пул остановлен")

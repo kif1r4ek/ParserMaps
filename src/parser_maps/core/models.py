@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -62,6 +63,9 @@ class Organization(BaseModel):
     working_hours: WorkingHours | None = None
     branch_count: int | None = None
     enriched: bool = False  # прошла ли фаза 2 (есть ли данные из карточки)
+    # Сырой ответ источника (ADR-6): пишется в БД сжатым и сбрасывается оркестратором после записи,
+    # чтобы не держать JSON в памяти UI. В model_dump/экспорт не попадает.
+    raw: dict[str, Any] | None = Field(default=None, exclude=True, repr=False)
 
     @property
     def has_website(self) -> bool:

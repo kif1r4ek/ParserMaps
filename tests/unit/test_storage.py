@@ -73,3 +73,22 @@ def test_purge_expired(tmp_path) -> None:
     with db.session() as s:
         deleted = JobRepository(s).purge_expired(retention_days=90)
         assert deleted == 1
+
+
+def test_purge_removes_old_jobs(tmp_path) -> None:
+    from parser_maps.storage.schema import Job
+
+    db = Database(tmp_path / "t.db")
+    with db.session() as s:
+        repo = JobRepository(s)
+        old = repo.create_job(mode="2gis", query="к", city_path="m", city_name=None, enrich_policy="none")
+        fresh = repo.create_job(mode="2gis", query="к", city_path="m", city_name=None, enrich_policy="none")
+        s.flush()
+        old.created_at = datetime.now() - timedelta(days=120)
+        old.status = "done"
+        old_id, fresh_id = old.id, fresh.id
+    with db.session() as s:
+        JobRepository(s).purge_expired(retention_days=90)
+    with db.session() as s:
+        assert s.get(Job, old_id) is None
+        assert s.get(Job, fresh_id) is not None

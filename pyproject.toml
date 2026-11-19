@@ -27,6 +27,9 @@ dev = [
     "ruff>=0.7",
     "mypy>=1.13",
 ]
+build = [
+    "pyinstaller>=6.11",
+]
 
 [project.gui-scripts]
 parser-maps = "parser_maps.app.main:main"

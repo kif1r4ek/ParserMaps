@@ -1,0 +1,74 @@
+# PyInstaller spec (onedir). Собирается на Windows: packaging\build.bat.
+# Включает geo.sqlite и встроенный Chromium (ms-playwright), чтобы приложение работало без установки Playwright.
+
+import os
+from pathlib import Path
+
+from PyInstaller.building.build_main import Analysis
+from PyInstaller.building.api import PYZ, EXE, COLLECT
+from PyInstaller.building.datastruct import Tree
+from PyInstaller.utils.hooks import collect_all
+
+ROOT = Path(SPECPATH).resolve().parent  # корень репозитория
+ENTRY = ROOT / "packaging" / "run_app.py"
+
+datas = []
+binaries = []
+hiddenimports = ["parser_maps", "parser_maps.app.main"]
+
+# Playwright: драйвер (node) + python-пакет
+pw_datas, pw_binaries, pw_hidden = collect_all("playwright")
+datas += pw_datas
+binaries += pw_binaries
+hiddenimports += pw_hidden
+
+# Справочник географии (build.bat собирает его в data/geo.sqlite до запуска PyInstaller)
+geo = ROOT / "data" / "geo.sqlite"
+if geo.exists():
+    datas.append((str(geo), "data"))
+else:
+    raise SystemExit("Не найден data/geo.sqlite — сначала запустите build_geo (см. build.bat)")
+
+# Встроенный Chromium: build.bat ставит его в build/ms-playwright через PLAYWRIGHT_BROWSERS_PATH
+browsers_dir = os.environ.get("PARSER_MAPS_BROWSERS", str(ROOT / "build" / "ms-playwright"))
+browsers_tree = None
+if Path(browsers_dir).exists():
+    browsers_tree = Tree(browsers_dir, prefix="ms-playwright")
+else:
+    raise SystemExit(f"Не найден Chromium в {browsers_dir} — сначала установите его (см. build.bat)")
+
+a = Analysis(
+    [str(ENTRY)],
+    pathex=[str(ROOT / "src")],
+    binaries=binaries,
+    datas=datas,
+    hiddenimports=hiddenimports,
+    hookspath=[],
+    runtime_hooks=[],
+    excludes=["tkinter", "pytest", "mypy", "ruff"],
+    noarchive=False,
+)
+pyz = PYZ(a.pure)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="ParserMaps",
+    debug=False,
+    strip=False,
+    upx=False,
+    console=False,  # GUI без консоли
+    icon=str(ROOT / "packaging" / "app.ico") if (ROOT / "packaging" / "app.ico").exists() else None,
+)
+
+COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    browsers_tree,
+    strip=False,
+    upx=False,
+    name="ParserMaps",
+)

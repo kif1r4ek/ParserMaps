@@ -36,8 +36,9 @@ _NAV = ["Парсинг", "Результаты", "Гибрид", "Истори�
 
 
 def _geo_path(settings: Settings) -> Path:
-    local = Path("data/geo.sqlite")
-    return local if local.exists() else settings.geo_db_path
+    from parser_maps.app.resources import geo_db_path
+
+    return geo_db_path(fallback=settings.geo_db_path)
 
 
 class MainWindow(QWidget):

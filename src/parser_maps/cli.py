@@ -86,6 +86,7 @@ async def cmd_run(source_name: str, city_q: str, query: str, limit: int, policy:
             country_code=loc.country_code,
             lat=loc.lat,
             lon=loc.lon,
+            population=loc.population,
             enrich_policy=EnrichPolicy(policy),
             max_items=limit,
         )

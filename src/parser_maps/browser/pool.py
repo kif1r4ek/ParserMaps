@@ -31,8 +31,10 @@ _BLOCKED_HOST_HINTS = (
     "tile3.maps.2gis",
 )
 
+# Размер области страницы (px). От него зависит, какую площадь карты покрывает один «квадрат» поиска.
+VIEWPORT_W, VIEWPORT_H = 1400, 900
 # Далеко за пределами любого экрана
-_OFFSCREEN_ARGS = ["--window-position=-32000,-32000", "--window-size=1400,900"]
+_OFFSCREEN_ARGS = ["--window-position=-32000,-32000", f"--window-size={VIEWPORT_W},{VIEWPORT_H}"]
 
 _CLOSE_TIMEOUT = 15.0  # с
 
@@ -122,7 +124,7 @@ class BrowserPool:
             headless=False,
             args=_OFFSCREEN_ARGS,
             locale="ru-RU",
-            viewport={"width": 1400, "height": 900},
+            viewport={"width": VIEWPORT_W, "height": VIEWPORT_H},
         )
         # первая вкладка создаётся автоматически
         pages = self._context.pages or [await self._context.new_page()]

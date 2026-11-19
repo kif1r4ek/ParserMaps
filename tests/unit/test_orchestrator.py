@@ -29,10 +29,10 @@ class FakeSource:
         self.hang_after_items = False
         self.hang_enrich = False
         self.search_closed = False
-        self.search_kwargs: dict = {}
+        self.search_place = None
 
-    async def search(self, query: str, *, city_path: str, **kwargs) -> AsyncIterator[Organization]:
-        self.search_kwargs = kwargs
+    async def search(self, query: str, *, place, **kwargs) -> AsyncIterator[Organization]:
+        self.search_place = place
         try:
             for i in range(self.n):
                 if self.delay:
@@ -219,8 +219,10 @@ def test_search_gets_place_context(tmp_path) -> None:
     orch = Orchestrator(src, db)
     spec = JobSpec(
         mode=Mode.TWOGIS, query="к", city_path="kolyvan", city_name="Колывань", country_code="RU",
-        lat=55.3, lon=82.7, enrich_policy=EnrichPolicy.NONE,
+        lat=55.3, lon=82.7, population=10807, enrich_policy=EnrichPolicy.NONE,
     )
     asyncio.run(orch.run(spec))
-    assert src.search_kwargs["city_name"] == "Колывань"
-    assert src.search_kwargs["country_code"] == "RU"
+    assert src.search_place.name == "Колывань"
+    assert src.search_place.country_code == "RU"
+    assert (src.search_place.lat, src.search_place.lon) == (55.3, 82.7)
+    assert src.search_place.population == 10807

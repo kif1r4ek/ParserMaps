@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import replace
 
 from loguru import logger
 
@@ -77,18 +78,11 @@ class HybridCoordinator:
             self.on_event(Progress(Phase.PLANNING, message=f"{source_name}: из кэша ({len(cached)})"))
             return cached
 
-        source = make_source(source_name, self.pool, self.store, self.settings)
-        sub = JobSpec(
-            mode=Mode(source_name),
-            query=spec.query,
-            city_path=spec.city_path,
-            city_name=spec.city_name,
-            country_code=spec.country_code,
-            lat=spec.lat,
-            lon=spec.lon,
-            enrich_policy=spec.enrich_policy,
-            max_items=spec.max_items,
+        # Окна пула делятся между источниками: Яндексу под квадраты — его половина.
+        source = make_source(
+            source_name, self.pool, self.store, self.settings, search_windows=self._workers_per_source
         )
+        sub = replace(spec, mode=Mode(source_name))
         collected: list[Organization] = []
 
         def on_sub(e: object) -> None:

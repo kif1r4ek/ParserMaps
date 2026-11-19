@@ -39,7 +39,7 @@ class _FakePool:
 class _HangingSource:
     name = SourceName.TWOGIS
 
-    async def search(self, query: str, *, city_path: str, **kwargs):
+    async def search(self, query: str, *, place, **kwargs):
         yield Organization(source=self.name, source_id="1", name="Орг", card_url="https://2gis.ru/firm/1")
         await asyncio.sleep(3600)
 

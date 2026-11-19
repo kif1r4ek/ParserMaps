@@ -92,3 +92,26 @@ def parse_search_page(payload: dict[str, Any]) -> tuple[list[Organization], int 
     items = [i for i in data.get("items") or [] if i.get("type") == "business"]
     orgs = [parse_item(i) for i in items]
     return orgs, data.get("totalResultCount")
+
+
+def _find_results(state: dict[str, Any]) -> dict[str, Any] | None:
+    """Блок результатов поиска в state-view: обычно state.stack[0].results."""
+    for frame in state.get("stack") or []:
+        if isinstance(frame, dict) and isinstance(frame.get("results"), dict):
+            res = frame["results"]
+            if isinstance(res.get("items"), list):
+                return res
+    return None
+
+
+def parse_state(state: dict[str, Any]) -> tuple[list[Organization], Any]:
+    """Первая страница выдачи из <script class="state-view"> (SSR, API её не возвращает).
+
+    Формат элементов совпадает с /maps/api/search. Возвращает (организации, requestBounds),
+    где requestBounds — [[lon1, lat1], [lon2, lat2]] — границы области поиска (у города — город).
+    """
+    res = _find_results(state)
+    if res is None:
+        return [], None
+    items = [i for i in res.get("items") or [] if isinstance(i, dict) and i.get("type") == "business"]
+    return [parse_item(i) for i in items], res.get("requestBounds")

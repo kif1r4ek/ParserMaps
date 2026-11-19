@@ -147,6 +147,7 @@ class ParsingScreen(QWidget):
             country_code=self.locality.country_code,
             lat=self.locality.lat,
             lon=self.locality.lon,
+            population=self.locality.population,
             enrich_policy=policy,
             max_items=limit,
         )

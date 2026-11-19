@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
@@ -25,6 +26,18 @@ class EnrichPolicy(StrEnum):
     NONE = "none"
     FILTERED = "filtered"  # только прошедшие фильтр (по умолчанию «без сайта»)
     ALL = "all"
+
+
+@dataclass(frozen=True)
+class Place:
+    """Населённый пункт задачи — всё, что источнику нужно знать о «где искать»."""
+
+    city_path: str  # догадка слага города по имени (2ГИС уточняет проект по координатам)
+    name: str | None = None
+    country_code: str = "RU"
+    lat: float | None = None
+    lon: float | None = None
+    population: int = 0  # 0 — неизвестно (у многих сёл в GeoNames); влияет на оценку площади пункта
 
 
 class Contact(BaseModel):

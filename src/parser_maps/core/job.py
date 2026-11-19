@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from parser_maps.core.models import EnrichPolicy, Mode, SourceName
+from parser_maps.core.models import EnrichPolicy, Mode, Place, SourceName
 
 
 @dataclass
@@ -16,8 +16,20 @@ class JobSpec:
     country_code: str = "RU"
     lat: float | None = None  # координаты пункта (Яндекс ищет по ним)
     lon: float | None = None
+    population: int = 0
     enrich_policy: EnrichPolicy = EnrichPolicy.FILTERED
     max_items: int | None = None  # ограничение фазы 1 (None = вся выдача)
+
+    @property
+    def place(self) -> Place:
+        return Place(
+            city_path=self.city_path,
+            name=self.city_name,
+            country_code=self.country_code,
+            lat=self.lat,
+            lon=self.lon,
+            population=self.population,
+        )
 
 
 def wants_enrich(*, source: SourceName, has_website: bool, policy: EnrichPolicy) -> bool:

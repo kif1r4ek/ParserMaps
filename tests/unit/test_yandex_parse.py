@@ -50,3 +50,17 @@ def test_without_site() -> None:
     org = parse_search_page(_load())[0][1]
     assert not org.has_website and org.has_phone
     assert org.rubrics == ["Кафе"]
+
+
+def test_parse_state_first_page() -> None:
+    # Первая страница выдачи приходит в <script class="state-view"> (stack[0].results), API её не отдаёт.
+    from parser_maps.sources.yandex.parse import parse_state
+
+    items = _load()["data"]["items"]
+    bounds = [[37.048427, 55.43644866], [38.175903, 56.04690174]]
+    state = {"config": {}, "stack": [{"results": {"items": items, "requestBounds": bounds}}]}
+    orgs, rb = parse_state(state)
+    assert [o.source_id for o in orgs] == [o.source_id for o in parse_search_page(_load())[0]]
+    assert orgs[0].raw is not None  # сырой элемент сохраняется для БД
+    assert rb == bounds
+    assert parse_state({"stack": [{"view": "org"}]}) == ([], None)

@@ -15,7 +15,7 @@ from playwright.async_api import Response
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from parser_maps.browser.pool import BrowserPool, BrowserSession
-from parser_maps.core.models import Organization, SourceName
+from parser_maps.core.models import Organization, Place, SourceName
 from parser_maps.core.ratelimit import AdaptiveRateLimiter
 from parser_maps.sources.twogis.locality import (
     ProjectCache,
@@ -149,19 +149,16 @@ class TwoGisSource:
         self,
         query: str,
         *,
-        city_path: str,
-        city_name: str | None = None,
-        country_code: str = "RU",
-        lat: float | None = None,
-        lon: float | None = None,
+        place: Place,
         max_items: int | None = None,
     ) -> AsyncGenerator[Organization, None]:
         """Фаза 1: листать выдачу, отдавать организации по мере поступления.
 
-        city_path — догадка слага по имени пункта ('moscow'). Если проект по координатам другой
-        (посёлок/село в проекте соседнего города), ищем «{query} {city_name}» в проекте и
+        place.city_path — догадка слага по имени пункта ('moscow'). Если проект по координатам другой
+        (посёлок/село в проекте соседнего города), ищем «{query} {place.name}» в проекте и
         оставляем только организации этого пункта.
         """
+        city_path, city_name, lat, lon = place.city_path, place.name, place.lat, place.lon
         queue: asyncio.Queue[list[Organization]] = asyncio.Queue()
         total: int | None = None
         seen: set[str] = set()
@@ -187,7 +184,7 @@ class TwoGisSource:
             session.on_json(on_resp)
             try:
                 project = await self._resolve_project(
-                    session, city_path=city_path, country_code=country_code, lat=lat, lon=lon
+                    session, city_path=city_path, country_code=place.country_code, lat=lat, lon=lon
                 )
                 inner = project.slug != city_path and bool(city_name)
                 text = f"{query} {city_name}" if inner else query

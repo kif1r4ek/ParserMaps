@@ -168,15 +168,7 @@ class Orchestrator:
     async def _run_search(self, spec: JobSpec) -> None:
         t0 = time.monotonic()
         total: int | None = None
-        stream = self.source.search(
-            spec.query,
-            city_path=spec.city_path,
-            city_name=spec.city_name,
-            country_code=spec.country_code,
-            lat=spec.lat,
-            lon=spec.lon,
-            max_items=spec.max_items,
-        )
+        stream = self.source.search(spec.query, place=spec.place, max_items=spec.max_items)
         # aclosing: при отмене генератор закрывается сразу и освобождает окно браузера
         async with aclosing(stream) as orgs:
             async for org in orgs:

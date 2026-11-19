@@ -61,3 +61,21 @@ def test_card_source_id_strips_suffix() -> None:
     org = parse_card(_load("twogis_card.json"))
     assert org is not None
     assert org.source_id == "70000001000000001"  # без '_abcdef'
+
+
+def test_website_label_not_treated_as_site() -> None:
+    from parser_maps.sources.twogis.parse import parse_item
+
+    item = {
+        "id": "1",
+        "name": "Креп",
+        "contact_groups": [
+            {"contacts": [
+                {"type": "website", "text": "Перейти в Telegram-канал", "value": "https://t.me/krep"},
+                {"type": "website", "text": "example-crepe.ru", "value": "http://link.2gis.ru/x"},
+            ]}
+        ],
+    }
+    org = parse_item(item)
+    assert [w.value for w in org.websites] == ["http://example-crepe.ru"]
+    assert any(s.label == "telegram" for s in org.socials)

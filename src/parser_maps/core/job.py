@@ -1,0 +1,35 @@
+"""Спецификация задачи парсинга."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from parser_maps.core.models import EnrichPolicy, Mode, SourceName
+
+
+@dataclass
+class JobSpec:
+    mode: Mode
+    query: str
+    city_path: str  # слаг города для URL источника (из CityResolver)
+    city_name: str | None = None
+    country_code: str = "RU"
+    enrich_policy: EnrichPolicy = EnrichPolicy.FILTERED
+    max_items: int | None = None  # ограничение фазы 1 (None = вся выдача)
+
+
+def wants_enrich(*, source: SourceName, has_website: bool, policy: EnrichPolicy) -> bool:
+    """Нужно ли обогащать организацию (фаза 2) при данной политике.
+
+    FILTERED = «без сайта». Для Яндекса наличие сайта известно из списка → можно не открывать
+    карточки тех, у кого сайт есть. Для 2GIS сайт виден только в карточке → обогащаем все,
+    а фильтр «без сайта» применяется уже к показу/экспорту.
+    """
+    if policy is EnrichPolicy.NONE:
+        return False
+    if policy is EnrichPolicy.ALL:
+        return True
+    # FILTERED
+    if source is SourceName.YANDEX:
+        return not has_website
+    return True

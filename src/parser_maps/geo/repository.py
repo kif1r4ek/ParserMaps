@@ -16,6 +16,7 @@ from parser_maps.geo.schema import Country, Locality, Region
 class LocalityHit:
     id: int
     name: str
+    name_ascii: str
     type: str
     population: int
     region_name: str | None
@@ -80,6 +81,7 @@ class GeoRepository:
                 LocalityHit(
                     id=loc.id,
                     name=loc.name,
+                    name_ascii=loc.name_ascii,
                     type=loc.type,
                     population=loc.population,
                     region_name=region_name,
@@ -105,6 +107,7 @@ class GeoRepository:
                 LocalityHit(
                     id=row.id,
                     name=row.name,
+                    name_ascii=row.name_ascii,
                     type=row.type,
                     population=row.population,
                     region_name=region,

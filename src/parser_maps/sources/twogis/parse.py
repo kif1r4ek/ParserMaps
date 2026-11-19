@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from parser_maps.core.models import Contact, Organization, SourceName, WorkingHours
@@ -29,8 +30,20 @@ _SOCIAL_HOSTS = {
 }
 
 
+_DOMAIN_RE = re.compile(r"^(https?://)?([a-zа-я0-9][a-zа-я0-9\-]*\.)+[a-zа-я]{2,}(/\S*)?$", re.IGNORECASE)
+
+
 def card_url(source_id: str) -> str:
     return f"https://2gis.ru/firm/{source_id}"
+
+
+def _looks_like_domain(text: str) -> bool:
+    text = text.strip()
+    return bool(text) and " " not in text and bool(_DOMAIN_RE.match(text))
+
+
+def _as_url(text: str) -> str:
+    return text if text.startswith("http") else f"http://{text}"
 
 
 def _social_label(url: str) -> str | None:
@@ -51,12 +64,15 @@ def _parse_contacts(item: dict[str, Any], org: Organization) -> None:
                 if val:
                     org.phones.append(Contact(kind="phone", value=val, raw=c.get("text")))
             elif ctype == "website":
-                # value часто содержит редирект link.2gis.ru — реальный адрес в text
-                display = c.get("text")
-                url = display or c.get("value")
-                if url:
-                    full = url if url.startswith("http") else f"http://{url}"
-                    org.websites.append(Contact(kind="website", value=full, raw=display))
+                # value часто содержит редирект link.2gis.ru — реальный адрес в text.
+                # Но text бывает меткой-подписью («Перейти в Telegram-канал») — такое пропускаем.
+                display = c.get("text") or ""
+                if _looks_like_domain(display):
+                    org.websites.append(
+                        Contact(kind="website", value=_as_url(display), raw=display)
+                    )
+                elif (label := _social_label(display)) and c.get("value"):
+                    org.socials.append(Contact(kind="social", value=c["value"], label=label))
             elif ctype == "email":
                 val = c.get("value") or c.get("text")
                 if val:

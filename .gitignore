@@ -13,7 +13,7 @@ build/
 *.db
 *.sqlite
 *.sqlite3
-!data/geo.sqlite
+
 *.xlsx
 *.csv
 *.log
@@ -28,3 +28,4 @@ tools/spike/out/
 parser_maps_private/
 private/
 .env
+data/geo.sqlite

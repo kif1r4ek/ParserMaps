@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 
 
@@ -34,3 +34,13 @@ class OrgFound:
     source: str
     enriched: bool
     org: object = None  # Organization (object, чтобы не создавать цикл импорта)
+
+
+@dataclass
+class HybridReady:
+    """Результат Гибрида готов — строки сопоставления для таблицы."""
+
+    rows: list = field(default_factory=list)  # list[HybridRow]
+    matched: int = 0
+    only_2gis: int = 0
+    only_yandex: int = 0

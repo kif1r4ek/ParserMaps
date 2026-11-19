@@ -88,10 +88,22 @@ class JobRepository:
         self.s = session
 
     def create_job(
-        self, *, mode: str, query: str, city_path: str, city_name: str | None, enrich_policy: str
+        self,
+        *,
+        mode: str,
+        query: str,
+        city_path: str,
+        city_name: str | None,
+        enrich_policy: str,
+        max_items: int | None = None,
     ) -> Job:
         job = Job(
-            mode=mode, query=query, city_path=city_path, city_name=city_name, enrich_policy=enrich_policy
+            mode=mode,
+            query=query,
+            city_path=city_path,
+            city_name=city_name,
+            enrich_policy=enrich_policy,
+            max_items=max_items,
         )
         self.s.add(job)
         self.s.flush()
@@ -124,6 +136,34 @@ class JobRepository:
 
     def orgs_for_job(self, job_id: int) -> list[OrgSource]:
         return list(self.s.scalars(select(OrgSource).where(OrgSource.job_id == job_id)))
+
+    def recent_job_orgs(
+        self, *, mode: str, query: str, city_path: str, within_days: int, need_items: int | None = None
+    ) -> list[Organization] | None:
+        """Организации недавней завершённой задачи (снимок) для повторного использования (FR-07).
+
+        Снимок подходит, только если его покрытие не меньше требуемого: его max_items is None
+        (полная выдача) либо (need_items задан и cached.max_items >= need_items). Иначе None.
+        """
+        cutoff = datetime.now() - timedelta(days=within_days)
+        jobs = self.s.scalars(
+            select(Job)
+            .where(
+                Job.mode == mode,
+                Job.query == query,
+                Job.city_path == city_path,
+                Job.status == "done",
+                Job.finished_at.is_not(None),
+                Job.finished_at >= cutoff,
+            )
+            .order_by(Job.finished_at.desc())
+        )
+        for job in jobs:
+            if job.max_items is None:
+                return [row_to_org(r) for r in self.orgs_for_job(job.id)]
+            if need_items is not None and job.max_items >= need_items:
+                return [row_to_org(r) for r in self.orgs_for_job(job.id)]
+        return None
 
     def purge_expired(self, retention_days: int) -> int:
         """Удалить организации старше срока хранения (FR-11). Возвращает число удалённых."""

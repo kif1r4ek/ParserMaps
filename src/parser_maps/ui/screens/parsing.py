@@ -23,8 +23,8 @@ from parser_maps.geo.repository import GeoRepository, LocalityHit
 from parser_maps.ui.geo_picker import GeoPicker
 from parser_maps.ui.widgets import Card
 
-_MODES = [("2ГИС", Mode.TWOGIS, True), ("Яндекс Карты", Mode.YANDEX, True), ("Гибрид", Mode.HYBRID, False)]
-_SOURCE_NAME = {Mode.TWOGIS: "2gis", Mode.YANDEX: "yandex"}
+_MODES = [("2ГИС", Mode.TWOGIS, True), ("Яндекс Карты", Mode.YANDEX, True), ("Гибрид", Mode.HYBRID, True)]
+_SOURCE_NAME = {Mode.TWOGIS: "2gis", Mode.YANDEX: "yandex", Mode.HYBRID: "hybrid"}
 _POLICIES = [
     ("Без сайта (рекомендуется)", EnrichPolicy.FILTERED),
     ("Все карточки", EnrichPolicy.ALL),

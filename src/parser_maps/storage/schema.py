@@ -35,6 +35,7 @@ class Job(Base):
     city_path: Mapped[str] = mapped_column(String(128))
     city_name: Mapped[str | None] = mapped_column(String(128))
     enrich_policy: Mapped[str] = mapped_column(String(16), default="filtered")
+    max_items: Mapped[int | None] = mapped_column(Integer)  # лимит фазы 1 (None = полная выдача)
     status: Mapped[str] = mapped_column(String(16), default="created")  # created|running|paused|done|error
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime)

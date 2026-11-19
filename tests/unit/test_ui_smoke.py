@@ -65,7 +65,7 @@ def test_main_window_constructs(qapp, tmp_path, monkeypatch) -> None:
     settings = Settings(data_dir=tmp_path)
     settings.ensure_dirs()
     win = MainWindow(settings)
-    assert win.stack.count() == 4
+    assert win.stack.count() == 5
     # переключение экранов
     win._goto(1)
     assert win.stack.currentIndex() == 1

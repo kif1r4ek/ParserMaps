@@ -13,8 +13,10 @@ from PySide6.QtCore import QObject, QThread, Signal
 
 from parser_maps.app.config import Settings
 from parser_maps.browser.pool import BrowserPool
-from parser_maps.core.events import OrgFound, Progress
+from parser_maps.core.events import HybridReady, OrgFound, Progress
+from parser_maps.core.hybrid_coordinator import HybridCoordinator
 from parser_maps.core.job import JobSpec
+from parser_maps.core.models import Mode
 from parser_maps.core.orchestrator import Orchestrator
 from parser_maps.core.ratelimit import AdaptiveRateLimiter
 from parser_maps.sources.twogis.source import TwoGisSource
@@ -33,7 +35,8 @@ def _make_source(name: str, pool: BrowserPool):  # noqa: ANN202
 class _EngineThread(QThread):
     progress = Signal(object)  # Progress
     org_event = Signal(object)  # OrgFound
-    finished_job = Signal(int)  # job_id
+    hybrid_ready = Signal(object)  # HybridReady
+    finished_job = Signal(int)  # job_id (-1 для Гибрида)
     failed = Signal(str)
 
     def __init__(self, settings: Settings, spec: JobSpec, source_name: str, windows: int) -> None:
@@ -43,7 +46,7 @@ class _EngineThread(QThread):
         self._source_name = source_name
         self._windows = max(1, windows)
         self._loop: asyncio.AbstractEventLoop | None = None
-        self._orch: Orchestrator | None = None
+        self._ctrl: Orchestrator | HybridCoordinator | None = None
 
     def run(self) -> None:  # выполняется в отдельном потоке
         try:
@@ -51,6 +54,14 @@ class _EngineThread(QThread):
         except Exception as exc:  # noqa: BLE001
             logger.exception("Движок упал: {}", exc)
             self.failed.emit(str(exc))
+
+    def _on_event(self, e: object) -> None:
+        if isinstance(e, Progress):
+            self.progress.emit(e)
+        elif isinstance(e, HybridReady):
+            self.hybrid_ready.emit(e)
+        elif isinstance(e, OrgFound):
+            self.org_event.emit(e)
 
     async def _main(self) -> None:
         self._loop = asyncio.get_running_loop()
@@ -63,36 +74,38 @@ class _EngineThread(QThread):
         await pool.start()
         db = Database(self._settings.db_path)
         try:
-            source = _make_source(self._source_name, pool)
-
-            def on_event(e: Progress | OrgFound) -> None:
-                if isinstance(e, Progress):
-                    self.progress.emit(e)
-                else:
-                    self.org_event.emit(e)
-
-            self._orch = Orchestrator(source, db, enrich_workers=self._windows, on_event=on_event)
-            job_id = await self._orch.run(self._spec)
-            self.finished_job.emit(job_id)
+            if self._spec.mode is Mode.HYBRID:
+                self._ctrl = HybridCoordinator(self._settings, pool, db, on_event=self._on_event)
+                await self._ctrl.run(self._spec)
+                self.finished_job.emit(-1)
+            else:
+                source = _make_source(self._source_name, pool)
+                self._ctrl = Orchestrator(source, db, enrich_workers=self._windows, on_event=self._on_event)
+                job_id = await self._ctrl.run(self._spec)
+                self.finished_job.emit(job_id)
         finally:
             await pool.close()
 
     # --- потокобезопасное управление ---
     def _call(self, fn) -> None:  # noqa: ANN001
-        if self._loop and self._orch:
+        if self._loop and self._ctrl:
             self._loop.call_soon_threadsafe(fn)
 
     def pause(self) -> None:
-        self._call(lambda: self._orch.pause())
+        self._call(lambda: self._ctrl.pause())
 
     def resume(self) -> None:
-        self._call(lambda: self._orch.resume())
+        self._call(lambda: self._ctrl.resume())
 
     def stop(self) -> None:
-        self._call(lambda: self._orch.stop())
+        self._call(lambda: self._ctrl.stop())
 
     def request_priority(self, source_ids: list[str]) -> None:
-        self._call(lambda: self._orch.request_priority(source_ids))
+        def bump() -> None:
+            if hasattr(self._ctrl, "request_priority"):
+                self._ctrl.request_priority(source_ids)
+
+        self._call(bump)
 
 
 class JobService(QObject):
@@ -100,6 +113,7 @@ class JobService(QObject):
 
     progress = Signal(object)
     org_event = Signal(object)
+    hybrid_ready = Signal(object)
     finished = Signal(int)
     failed = Signal(str)
 
@@ -118,6 +132,7 @@ class JobService(QObject):
         t = _EngineThread(self._settings, spec, source_name, windows)
         t.progress.connect(self.progress)
         t.org_event.connect(self.org_event)
+        t.hybrid_ready.connect(self.hybrid_ready)
         t.finished_job.connect(self._on_finished)
         t.failed.connect(self._on_failed)
         self._thread = t

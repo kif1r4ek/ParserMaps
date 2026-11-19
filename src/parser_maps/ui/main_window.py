@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 )
 
 from parser_maps.app.config import Settings
-from parser_maps.core.events import OrgFound, Phase, Progress
+from parser_maps.core.events import HybridReady, OrgFound, Phase, Progress
 from parser_maps.core.job import JobSpec
 from parser_maps.core.job_service import JobService
 from parser_maps.core.models import Organization
@@ -25,13 +25,14 @@ from parser_maps.geo.repository import GeoRepository
 from parser_maps.storage.db import Database
 from parser_maps.storage.repository import JobRepository, row_to_org
 from parser_maps.ui.screens.history import HistoryScreen
+from parser_maps.ui.screens.hybrid import HybridScreen
 from parser_maps.ui.screens.parsing import ParsingScreen
 from parser_maps.ui.screens.results import ResultsScreen
 from parser_maps.ui.screens.settings_screen import SettingsScreen
 from parser_maps.ui.table_model import OrganizationsModel
 from parser_maps.ui.theme import qss_for
 
-_NAV = ["Парсинг", "Результаты", "История", "Настройки"]
+_NAV = ["Парсинг", "Результаты", "Гибрид", "История", "Настройки"]
 
 
 def _geo_path(settings: Settings) -> Path:
@@ -61,11 +62,12 @@ class MainWindow(QWidget):
 
         self.parsing = ParsingScreen(self.geo)
         self.results = ResultsScreen(self.model)
+        self.hybrid = HybridScreen()
         self.history = HistoryScreen(self.db)
         self.settings_screen = SettingsScreen(settings, self.theme)
 
         self.stack = QStackedWidget()
-        for w in (self.parsing, self.results, self.history, self.settings_screen):
+        for w in (self.parsing, self.results, self.hybrid, self.history, self.settings_screen):
             self.stack.addWidget(w)
 
         nav = self._build_nav()
@@ -117,6 +119,7 @@ class MainWindow(QWidget):
 
         self.job_service.progress.connect(self._on_progress)
         self.job_service.org_event.connect(self._on_org)
+        self.job_service.hybrid_ready.connect(self._on_hybrid)
         self.job_service.finished.connect(self._on_finished)
         self.job_service.failed.connect(self._on_failed)
 
@@ -150,6 +153,10 @@ class MainWindow(QWidget):
     def _on_org(self, e: OrgFound) -> None:
         if isinstance(e.org, Organization):
             self._buffer.append(e.org)
+
+    def _on_hybrid(self, result: HybridReady) -> None:
+        self.hybrid.set_result(result)
+        self._goto(2)  # экран Гибрид
 
     def _flush_buffer(self) -> None:
         if self._buffer:

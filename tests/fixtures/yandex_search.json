@@ -1,0 +1,48 @@
+{
+  "data": {
+    "totalResultCount": 326,
+    "items": [
+      {
+        "type": "business",
+        "id": "1841093982",
+        "seoname": "nyu_mekhiko",
+        "title": "Нью Мехико",
+        "fullAddress": "Новосибирск, Красный проспект, 17/1",
+        "coordinates": [82.920768, 55.02603],
+        "categories": [
+          {"id": "1", "name": "Ресторан"},
+          {"id": "2", "name": "Бар"}
+        ],
+        "phones": [
+          {"number": "+7 (969) 228-62-21", "type": "phone", "value": "+79692286221"}
+        ],
+        "urls": ["http://newmexico.su/", "https://dostavka-mexico.ru/"],
+        "socialLinks": [
+          {"type": "whatsapp", "href": "https://wa.me/79692286221"},
+          {"type": "vkontakte", "href": "https://vk.com/newmexico"}
+        ],
+        "workingTime": [
+          [{"from": {"hours": 11, "minutes": 0}, "to": {"hours": 23, "minutes": 0}}],
+          [{"from": {"hours": 11, "minutes": 0}, "to": {"hours": 23, "minutes": 0}}],
+          [], [], [], [], []
+        ],
+        "workingTimeText": "пн-вт 11:00–23:00"
+      },
+      {
+        "type": "toponym",
+        "id": "x",
+        "title": "Это топоним, не организация"
+      },
+      {
+        "type": "business",
+        "id": "999",
+        "seoname": "bez_sayta",
+        "title": "Кафе без сайта",
+        "fullAddress": "Новосибирск, ул. Ленина, 1",
+        "coordinates": [82.9, 55.0],
+        "categories": [{"id": "3", "name": "Кафе"}],
+        "phones": [{"number": "+7 383 000 00 00", "type": "phone", "value": "+73830000000"}]
+      }
+    ]
+  }
+}

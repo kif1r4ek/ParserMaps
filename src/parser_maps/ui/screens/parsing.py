@@ -23,7 +23,8 @@ from parser_maps.geo.repository import GeoRepository, LocalityHit
 from parser_maps.ui.geo_picker import GeoPicker
 from parser_maps.ui.widgets import Card
 
-_MODES = [("2ГИС", Mode.TWOGIS, True), ("Яндекс Карты", Mode.YANDEX, False), ("Гибрид", Mode.HYBRID, False)]
+_MODES = [("2ГИС", Mode.TWOGIS, True), ("Яндекс Карты", Mode.YANDEX, True), ("Гибрид", Mode.HYBRID, False)]
+_SOURCE_NAME = {Mode.TWOGIS: "2gis", Mode.YANDEX: "yandex"}
 _POLICIES = [
     ("Без сайта (рекомендуется)", EnrichPolicy.FILTERED),
     ("Все карточки", EnrichPolicy.ALL),
@@ -159,11 +160,13 @@ class ParsingScreen(QWidget):
             city_path=city.city_path,
             city_name=self.locality.name,
             country_code=self.locality.country_code,
+            lat=self.locality.lat,
+            lon=self.locality.lon,
             enrich_policy=policy,
             max_items=limit,
         )
         self.set_running(True)
-        self.startRequested.emit(spec, "2gis", self.windows.value())
+        self.startRequested.emit(spec, _SOURCE_NAME[self.mode], self.windows.value())
 
     def _on_pause(self) -> None:
         self._paused = not self._paused

@@ -26,7 +26,9 @@ class FakeSource:
         self.enriched_ids: list[str] = []
         self.limiter = AdaptiveRateLimiter()
 
-    async def search(self, query: str, *, city_path: str, max_items=None) -> AsyncIterator[Organization]:
+    async def search(
+        self, query: str, *, city_path: str, lat=None, lon=None, max_items=None
+    ) -> AsyncIterator[Organization]:
         for i in range(self.n):
             if self.delay:
                 await asyncio.sleep(self.delay)

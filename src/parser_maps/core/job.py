@@ -14,6 +14,8 @@ class JobSpec:
     city_path: str  # слаг города для URL источника (из CityResolver)
     city_name: str | None = None
     country_code: str = "RU"
+    lat: float | None = None  # координаты пункта (Яндекс ищет по ним)
+    lon: float | None = None
     enrich_policy: EnrichPolicy = EnrichPolicy.FILTERED
     max_items: int | None = None  # ограничение фазы 1 (None = вся выдача)
 

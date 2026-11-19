@@ -120,7 +120,11 @@ class Orchestrator:
         t0 = time.monotonic()
         total: int | None = None
         async for org in self.source.search(
-            spec.query, city_path=spec.city_path, max_items=spec.max_items
+            spec.query,
+            city_path=spec.city_path,
+            lat=spec.lat,
+            lon=spec.lon,
+            max_items=spec.max_items,
         ):
             if self._stop.is_set():
                 break

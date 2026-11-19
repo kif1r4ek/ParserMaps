@@ -18,12 +18,15 @@ from parser_maps.core.job import JobSpec
 from parser_maps.core.orchestrator import Orchestrator
 from parser_maps.core.ratelimit import AdaptiveRateLimiter
 from parser_maps.sources.twogis.source import TwoGisSource
+from parser_maps.sources.yandex.source import YandexSource
 from parser_maps.storage.db import Database
 
 
 def _make_source(name: str, pool: BrowserPool):  # noqa: ANN202
     if name == "2gis":
         return TwoGisSource(pool, AdaptiveRateLimiter())
+    if name == "yandex":
+        return YandexSource(pool, AdaptiveRateLimiter())
     raise ValueError(f"Источник пока не поддержан: {name}")
 
 

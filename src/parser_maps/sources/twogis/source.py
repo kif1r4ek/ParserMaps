@@ -86,7 +86,13 @@ class TwoGisSource:
         return []
 
     async def search(
-        self, query: str, *, city_path: str, max_items: int | None = None
+        self,
+        query: str,
+        *,
+        city_path: str,
+        lat: float | None = None,  # не используется 2ГИС (ищет по слагу города)
+        lon: float | None = None,
+        max_items: int | None = None,
     ) -> AsyncIterator[Organization]:
         """Фаза 1: листать выдачу, отдавать организации по мере поступления.
 

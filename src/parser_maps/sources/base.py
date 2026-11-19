@@ -15,8 +15,19 @@ class SearchQuery(Protocol):
 class MapSource(Protocol):
     name: SourceName
 
-    async def search(self, query: str, *, city_path: str) -> AsyncIterator[Organization]:
-        """Фаза 1: листать выдачу, отдавать организации по мере поступления (стриминг)."""
+    async def search(
+        self,
+        query: str,
+        *,
+        city_path: str,
+        lat: float | None = None,
+        lon: float | None = None,
+        max_items: int | None = None,
+    ) -> AsyncIterator[Organization]:
+        """Фаза 1: листать выдачу, отдавать организации по мере поступления (стриминг).
+
+        city_path — слаг города (2ГИС). lat/lon — координаты пункта (Яндекс ищет по ним).
+        """
         ...
 
     async def enrich(self, org: Organization) -> Organization:

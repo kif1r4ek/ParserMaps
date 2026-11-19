@@ -23,6 +23,7 @@ from parser_maps.core.ratelimit import AdaptiveRateLimiter
 from parser_maps.geo.city_resolver import resolve_2gis
 from parser_maps.geo.repository import GeoRepository
 from parser_maps.sources.twogis.source import TwoGisSource
+from parser_maps.sources.yandex.source import YandexSource
 from parser_maps.storage.db import Database
 
 if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
@@ -44,7 +45,7 @@ def cmd_geo(query: str) -> None:
         print(f"  {h.name:24s} {h.type:8s} нас.{h.population:>9d}  {reg:24s} 2gis:{city.city_path}")
 
 
-async def cmd_run(city_q: str, query: str, limit: int, policy: str, windows: int) -> None:
+async def cmd_run(source_name: str, city_q: str, query: str, limit: int, policy: str, windows: int) -> None:
     settings = get_settings()
     settings.ensure_dirs()
     geo = _geo_repo()
@@ -54,13 +55,15 @@ async def cmd_run(city_q: str, query: str, limit: int, policy: str, windows: int
         return
     loc = hits[0]
     city = resolve_2gis(loc)
-    print(f"Город: {loc.name} ({loc.region_name}) → 2gis.{city.domain}/{city.slug}")
+    mode = Mode.YANDEX if source_name == "yandex" else Mode.TWOGIS
+    print(f"Город: {loc.name} ({loc.region_name}) → {source_name}, slug 2gis={city.city_path}")
 
     pool = BrowserPool(settings.browser_profile_dir, size=windows, block_resources=settings.block_resources)
     await pool.start()
     db = Database(settings.db_path)
     try:
-        source = TwoGisSource(pool, AdaptiveRateLimiter())
+        source = YandexSource(pool, AdaptiveRateLimiter()) if source_name == "yandex" \
+            else TwoGisSource(pool, AdaptiveRateLimiter())
         counters = {"found": 0, "enriched": 0}
 
         def on_event(e: Progress | OrgFound) -> None:
@@ -74,11 +77,13 @@ async def cmd_run(city_q: str, query: str, limit: int, policy: str, windows: int
 
         orch = Orchestrator(source, db, enrich_workers=windows, on_event=on_event)
         spec = JobSpec(
-            mode=Mode.TWOGIS,
+            mode=mode,
             query=query,
             city_path=city.city_path,
             city_name=loc.name,
             country_code=loc.country_code,
+            lat=loc.lat,
+            lon=loc.lon,
             enrich_policy=EnrichPolicy(policy),
             max_items=limit,
         )
@@ -106,7 +111,7 @@ def main() -> None:
     g = sub.add_parser("geo")
     g.add_argument("query")
     r = sub.add_parser("run")
-    r.add_argument("source", choices=["2gis"])
+    r.add_argument("source", choices=["2gis", "yandex"])
     r.add_argument("city")
     r.add_argument("query")
     r.add_argument("--limit", type=int, default=40)
@@ -117,7 +122,7 @@ def main() -> None:
     if args.cmd == "geo":
         cmd_geo(args.query)
     elif args.cmd == "run":
-        asyncio.run(cmd_run(args.city, args.query, args.limit, args.policy, args.windows))
+        asyncio.run(cmd_run(args.source, args.city, args.query, args.limit, args.policy, args.windows))
 
 
 if __name__ == "__main__":

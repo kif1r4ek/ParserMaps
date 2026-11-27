@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/kif1r4ek/ParserMaps/releases/latest"><img alt="Скачать для Windows"
-    src="https://img.shields.io/badge/Скачать_для_Windows-3657D4?style=for-the-badge&amp;logo=github&amp;logoColor=white"></a>
+    src="docs/images/download-windows.png" width="240" height="48"></a>
 </p>
 
 <p align="center">

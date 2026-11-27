@@ -300,7 +300,7 @@ def test_result_contacts_open_and_copy(qapp, monkeypatch, source) -> None:
         assert "Instagram · @example_cafe" in shown and "igsh" not in shown
         assert "WhatsApp · +79005550000" in shown
         copies, links = [], []
-        icon_pos = None
+        icon_positions = []
         block = document.begin()
         while block.isValid():
             fragments = block.begin()
@@ -309,27 +309,31 @@ def test_result_contacts_open_and_copy(qapp, monkeypatch, source) -> None:
                 fmt = fragment.charFormat()
                 if fmt.isImageFormat():
                     copies.append(QUrl(fmt.anchorHref()))
-                    if icon_pos is None:
-                        icon_pos = fragment.position()
+                    icon_positions.append(fragment.position())
                 elif fmt.isAnchor():
                     links.append(QUrl(fmt.anchorHref()))
                 fragments += 1
             block = block.next()
 
-        assert icon_pos is not None
+        assert len(icon_positions) == 2
+        assert screen.detail.focusPolicy() == Qt.FocusPolicy.TabFocus
         cursor = QTextCursor(document)
-        cursor.setPosition(icon_pos)
-        rect = screen.detail.cursorRect(cursor)
-        position = QPoint(rect.left() + 7, rect.bottom() - 6)
-        assert screen.detail.anchorAt(position).startswith("parsermaps-copy:")
-        QTest.mouseClick(screen.detail.viewport(), Qt.MouseButton.LeftButton, pos=position)
-        clipboard.setText.assert_called_once_with(site)
-        assert feedback == ["Скопировано"]
-        assert len(copies) == 1
+        for icon_pos, value in zip(icon_positions, (site, email), strict=True):
+            cursor.setPosition(icon_pos)
+            rect = screen.detail.cursorRect(cursor)
+            position = QPoint(rect.left() + 7, rect.bottom() - 6)
+            assert screen.detail.anchorAt(position).startswith("parsermaps-copy:")
+            screen.detail.setFocus(Qt.FocusReason.TabFocusReason)
+            QTest.mouseClick(screen.detail.viewport(), Qt.MouseButton.LeftButton, pos=position)
+            assert not screen.detail.hasFocus()
+            clipboard.setText.assert_called_with(value)
+        assert feedback == ["Скопировано", "Скопировано"]
+        assert len(copies) == 2
         for url in links:
             screen.detail.anchorClicked.emit(url)
         assert opened == [
             site.encode(),
+            b"mailto:hello+test@example.com",
             b"https://t.me/example",
             instagram.encode(),
             b"https://wa.me/79005550000?text=Hello%20%26%20welcome",

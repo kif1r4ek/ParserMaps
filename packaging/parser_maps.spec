@@ -15,8 +15,9 @@ from parser_maps.geo.db import build_search_index
 
 ROOT = Path(SPECPATH).resolve().parent  # корень репозитория
 ENTRY = ROOT / "packaging" / "run_app.py"
+APP_ICON = ROOT / "packaging" / "app.ico"
 
-datas = []
+datas = [(str(APP_ICON), "packaging")]
 datas.append((str(ROOT / "src" / "parser_maps" / "ui" / "assets"), "parser_maps/ui/assets"))
 binaries = []
 hiddenimports = ["parser_maps", "parser_maps.app.main"]
@@ -78,7 +79,7 @@ exe = EXE(
     strip=False,
     upx=False,
     console=False,  # GUI без консоли
-    icon=str(ROOT / "packaging" / "app.ico") if (ROOT / "packaging" / "app.ico").exists() else None,
+    icon=str(APP_ICON),
 )
 
 COLLECT(

@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import quote, unquote
 
 from PySide6.QtCore import QItemSelection, QRectF, Qt, QUrl, QUrlQuery, Signal
-from PySide6.QtGui import QColor, QCursor, QDesktopServices, QImage, QPainter, QTextDocument
+from PySide6.QtGui import QColor, QCursor, QDesktopServices, QImage, QMouseEvent, QPainter, QTextDocument
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -49,6 +49,17 @@ _SOCIAL_DOMAINS = {
     "vk.com": "vk", "vk.ru": "vk", "instagram.com": "instagram", "facebook.com": "facebook",
     "ok.ru": "ok", "youtube.com": "youtube", "tiktok.com": "tiktok",
 }
+
+
+class _ContactBrowser(QTextBrowser):
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        copy_clicked = (
+            event.button() == Qt.MouseButton.LeftButton
+            and self.anchorAt(event.position().toPoint()).startswith("parsermaps-copy:")
+        )
+        super().mouseReleaseEvent(event)
+        if copy_clicked and self.hasFocus():
+            self.clearFocus()
 
 
 class ResultsScreen(QWidget):
@@ -116,7 +127,8 @@ class ResultsScreen(QWidget):
         self.table.selectionModel().selectionChanged.connect(self._on_select)
         body.addWidget(self.table, 3)
 
-        self.detail = QTextBrowser()
+        self.detail = _ContactBrowser()
+        self.detail.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.detail.setOpenLinks(False)
         self.detail.anchorClicked.connect(self._contact_action)
         self._copy_image = _copy_icon()
@@ -165,7 +177,9 @@ class ResultsScreen(QWidget):
         if target.scheme() == "parsermaps-copy":
             QApplication.clipboard().setText(target.path(QUrl.ComponentFormattingOption.FullyDecoded))
             QToolTip.showText(QCursor.pos(), "Скопировано", self.detail)
-        elif target.isValid() and target.scheme() in {"http", "https"} and target.host():
+        elif target.isValid() and (
+            target.scheme() == "mailto" or (target.scheme() in {"http", "https"} and target.host())
+        ):
             QDesktopServices.openUrl(target)
 
     def _export(self, fmt: str) -> None:
@@ -300,15 +314,24 @@ def _org_html(o: Organization) -> str:
             return e(text)
         return f'<a href="{e(url)}" style="color:#6377C6" title="{e(title)}">{e(text)}</a>'
 
-    def site_row(value: str) -> str:
-        url = _web_url(value)
+    def copy_icon(value: str, title: str) -> str:
         copy_url = "parsermaps-copy:" + quote(value, safe="")
         return (
-            f'{link(url, _site_label(url) if url else _short_label(value, 34), value)}&nbsp;'
-            f'<a href="{copy_url}" title="Скопировать сайт">'
-            '<img src="copy-icon" width="20" height="20" style="vertical-align:middle" '
-            'alt="Скопировать сайт"></a>'
+            f'&nbsp;<a href="{copy_url}" title="{title}">'
+            f'<img src="copy-icon" width="20" height="20" style="vertical-align:middle" alt="{title}"></a>'
         )
+
+    def site_row(value: str) -> str:
+        url = _web_url(value)
+        label = _site_label(url) if url else _short_label(value, 34)
+        return link(url, label, value) + copy_icon(value, "Скопировать сайт")
+
+    def email_row(value: str) -> str:
+        address = value.strip()
+        url = None
+        if re.fullmatch(r"[^@\s<>,;]+@[^@\s<>,;]+", address):
+            url = "mailto:" + quote(address, safe="@+")
+        return link(url, address, "Написать письмо") + copy_icon(address, "Скопировать почту")
 
     def social_row(contact: Contact) -> str:
         url = _social_url(contact)
@@ -317,7 +340,7 @@ def _org_html(o: Organization) -> str:
     phones = "<br>".join(e(p.value) for p in o.phones)
     sites = "<br>".join(site_row(w.value) for w in o.websites)
     socials = "<br>".join(social_row(s) for s in o.socials)
-    emails = "<br>".join(e(m.value) for m in o.emails)
+    emails = "<br>".join(email_row(m.value) for m in o.emails)
     return (
         f"<h3 style='margin:0 0 8px 0'>{e(o.name)}</h3>"
         + line("Источник", e(str(o.source)))

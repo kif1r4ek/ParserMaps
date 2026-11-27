@@ -5,11 +5,21 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from sqlalchemy import func, select
+from shapely import wkb
+from shapely.ops import unary_union
+from sqlalchemy import ColumnElement, Integer, String, column, func, inspect, select, table
 from sqlalchemy.orm import Session, sessionmaker
 
-from parser_maps.geo.db import make_geo_engine
-from parser_maps.geo.schema import Country, Locality, Region
+from parser_maps.geo.db import make_geo_engine, search_key
+from parser_maps.geo.schema import CityArea, Country, District, Locality, Region
+
+_SEARCH = table("locality_search", column("name_key", String), column("locality_id", Integer))
+
+
+@dataclass(frozen=True)
+class DistrictInfo:
+    id: int  # id отношения OSM
+    name: str
 
 
 @dataclass(frozen=True)
@@ -31,6 +41,10 @@ class GeoRepository:
     def __init__(self, geo_db_path: Path) -> None:
         self._engine = make_geo_engine(geo_db_path)
         self._Session = sessionmaker(self._engine)
+        # Справочник старой сборки может быть без границ OSM — тогда районов просто нет.
+        tables = set(inspect(self._engine).get_table_names())
+        self._has_search_index = "locality_search" in tables
+        self._has_osm = {"city_area", "district"} <= tables
 
     def _session(self) -> Session:
         return self._Session()
@@ -54,7 +68,7 @@ class GeoRepository:
         min_population: int = 0,
         limit: int = 100,
     ) -> list[LocalityHit]:
-        """Поиск населённых пунктов с фильтрами. Сортировка по населению (крупные выше)."""
+        """Сначала точное название, затем совпадения по началу. В каждой группе выше крупные пункты."""
         with self._session() as s:
             stmt = select(Locality, Region.name).join(
                 Region,
@@ -62,12 +76,23 @@ class GeoRepository:
                 & (Region.admin1_code == Locality.admin1_code),
                 isouter=True,
             )
-            if query:
-                like = f"{query.strip()}%"
-                stmt = stmt.where(
-                    func.lower(Locality.name).like(func.lower(like))
-                    | func.lower(Locality.name_ascii).like(func.lower(like))
-                )
+            key = search_key(query.strip())
+            if key:
+                # LIKE с ESCAPE использует диапазон B-дерева и воспринимает ввод буквально.
+                prefix = key.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+                exact: ColumnElement[bool]
+                if self._has_search_index:
+                    ids = select(_SEARCH.c.locality_id)
+                    matches = ids.where(_SEARCH.c.name_key.like(prefix, escape="\\"))
+                    stmt = stmt.where(Locality.id.in_(matches))
+                    exact = Locality.id.in_(ids.where(_SEARCH.c.name_key == key))
+                else:
+                    # Справочник предыдущей сборки также можно использовать без перезаписи.
+                    native = func.geo_search_key(Locality.name)
+                    ascii_name = func.geo_search_key(Locality.name_ascii)
+                    stmt = stmt.where(native.like(prefix, escape="\\") | ascii_name.like(prefix, escape="\\"))
+                    exact = (native == key) | (ascii_name == key)
+                stmt = stmt.order_by(exact.desc())
             if country_code:
                 stmt = stmt.where(Locality.country_code == country_code)
             if admin1_code:
@@ -76,7 +101,7 @@ class GeoRepository:
                 stmt = stmt.where(Locality.type.in_(types))
             if min_population > 0:
                 stmt = stmt.where(Locality.population >= min_population)
-            stmt = stmt.order_by(Locality.population.desc(), Locality.name).limit(limit)
+            stmt = stmt.order_by(Locality.population.desc(), Locality.name, Locality.id).limit(limit)
             return [
                 LocalityHit(
                     id=loc.id,
@@ -117,3 +142,31 @@ class GeoRepository:
                 )
             )
         return hits[0]
+
+    # --- границы OSM (районы, область поиска) ---
+    def districts(self, locality_id: int) -> list[DistrictInfo]:
+        if not self._has_osm:
+            return []
+        with self._session() as s:
+            stmt = select(District.id, District.name).where(District.locality_id == locality_id)
+            return [DistrictInfo(i, n) for i, n in s.execute(stmt.order_by(District.name)).all()]
+
+    def area_wkb(self, locality_id: int, district_ids: list[int] | None = None) -> bytes | None:
+        """WKB области поиска: объединение выбранных районов, иначе граница пункта (None — нет данных)."""
+        if not self._has_osm:
+            return None
+        with self._session() as s:
+            if district_ids:
+                blobs = list(
+                    s.scalars(
+                        select(District.geom_wkb).where(
+                            District.locality_id == locality_id, District.id.in_(district_ids)
+                        )
+                    )
+                )
+                if not blobs:
+                    return None
+                if len(blobs) == 1:
+                    return blobs[0]
+                return bytes(wkb.dumps(unary_union([wkb.loads(b) for b in blobs])))
+            return s.scalar(select(CityArea.geom_wkb).where(CityArea.locality_id == locality_id))

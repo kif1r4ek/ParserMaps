@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 
 import pytest
 
@@ -125,3 +126,214 @@ def test_job_controls_on_results_screen(qapp, tmp_path) -> None:
     assert res.stop_btn.isHidden() and win.parsing.start_btn.isEnabled()
     assert res.status.text().startswith("Остановлено") and par.status.text().startswith("Остановлено")
     win.close()
+
+
+def _wait_for(qapp, predicate):
+    deadline = time.monotonic() + 3
+    while not predicate():
+        assert time.monotonic() < deadline
+        qapp.processEvents()
+        time.sleep(0.001)
+
+
+def test_geo_picker_districts(qapp, tmp_path) -> None:
+    from PySide6.QtCore import Qt
+    from test_geo_areas import CITY_ID, _geo  # тесты импортируются как модули верхнего уровня
+
+    from parser_maps.ui.geo_picker import GeoPicker
+
+    picker = GeoPicker(_geo(tmp_path))
+    picker.search.setText("Новосибирск")
+    _wait_for(qapp, lambda: not picker._search_running)
+    item = picker.results.item(0)
+    assert item.data(256).id == CITY_ID
+    picker._on_pick(item)
+    assert not picker._district_box.isHidden() and picker.district_list.count() == 2
+    assert picker.selected_districts() is None  # все выбраны = весь город
+    picker.district_list.item(0).setCheckState(Qt.CheckState.Unchecked)
+    assert not picker.all_districts.isChecked()
+    assert [d.name for d in picker.selected_districts() or []] == ["Центральный район"]
+    picker.all_districts.setChecked(True)  # из частичного выбора — снова все
+    assert picker.selected_districts() is None
+    picker.all_districts.setChecked(False)
+    assert picker.selected_districts() == []  # ничего не выбрано — экран не даст запустить
+
+
+def test_hover_animation_preserves_clicks(qapp, tmp_path) -> None:
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtTest import QTest
+
+    from parser_maps.app.config import Settings
+    from parser_maps.ui.main_window import MainWindow
+    from parser_maps.ui.motion import _HoverGlow
+
+    win = MainWindow(Settings(data_dir=tmp_path))
+    win.show()
+    button = win.parsing.start_btn
+    glow = button.findChild(_HoverGlow)
+    assert glow is not None and glow.testAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    qapp.sendEvent(button, QEvent(QEvent.Type.Enter))
+    QTest.qWait(220)
+    assert glow.amount > 0.9
+    clicked = []
+    button.clicked.connect(lambda: clicked.append(True))
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    assert clicked == [True]
+    qapp.sendEvent(button, QEvent(QEvent.Type.Leave))
+    QTest.qWait(220)
+    assert glow.amount < 0.1
+    win.close()
+
+
+def test_spinbox_arrow_leaves_value_unselected(qapp) -> None:
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QStyle, QStyleOptionSpinBox
+
+    from parser_maps.ui.widgets import StepSpinBox
+
+    spin = StepSpinBox()
+    spin.setSingleStep(50)
+    spin.show()
+    try:
+        editor = spin.lineEdit()
+        for arrow, value in ((QStyle.SubControl.SC_SpinBoxUp, 50), (QStyle.SubControl.SC_SpinBoxDown, 0)):
+            option = QStyleOptionSpinBox()
+            spin.initStyleOption(option)
+            rect = spin.style().subControlRect(QStyle.ComplexControl.CC_SpinBox, option, arrow, spin)
+            QTest.mouseClick(spin, Qt.MouseButton.LeftButton, pos=rect.center())
+            assert spin.value() == value
+            assert not editor.hasSelectedText()
+
+        QTest.keyClick(editor, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+        assert editor.selectedText() == "0"
+    finally:
+        spin.close()
+
+
+def test_city_input_discards_superseded_search(qapp, tmp_path, monkeypatch) -> None:
+    from threading import Event
+
+    from test_geo_areas import _geo
+
+    from parser_maps.ui.geo_picker import GeoPicker
+
+    geo = _geo(tmp_path)
+    picker = GeoPicker(geo)
+    _wait_for(qapp, lambda: not picker._search_running)
+    old_item = picker.results.item(0)
+    started, release = Event(), Event()
+    queries = []
+    original = geo.search_localities
+
+    def slow_search(query, **kwargs):
+        queries.append(query)
+        if query == "Н":
+            started.set()
+            assert release.wait(3)
+        return original(query, **kwargs)
+
+    monkeypatch.setattr(geo, "search_localities", slow_search)
+    picker.search.setText("Н")
+    try:
+        _wait_for(qapp, started.is_set)
+        picker.search.setText("Но")
+        picker.search.setText("Нет такого города")
+        picker._on_pick(old_item)
+        assert picker.search.text() == "Нет такого города" and picker.selected is None
+    finally:
+        release.set()
+    _wait_for(qapp, lambda: not picker._search_running)
+    assert queries == ["Н", "Нет такого города"]
+    assert picker.results.count() == 0
+
+
+@pytest.mark.parametrize("source", [SourceName.TWOGIS, SourceName.YANDEX])
+def test_result_contacts_open_and_copy(qapp, monkeypatch, source) -> None:
+    from unittest.mock import Mock
+
+    from PySide6.QtCore import QPoint, Qt, QUrl
+    from PySide6.QtGui import QDesktopServices, QImage, QTextCursor, QTextDocument
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QToolTip
+
+    from parser_maps.ui.screens.results import ResultsScreen
+
+    phone = "+7 (900) 555-00-00"
+    email = "hello+test@example.com"
+    site = "https://www.example.com/catalog/very-long-product-name?q=%26&lang=ru"
+    telegram = "t.me/example"
+    instagram = "https://www.instagram.com/_u/example_cafe/?igsh=very-long-identifier"
+    whatsapp = "whatsapp://send?phone=%2B79005550000&text=Hello%20%26%20welcome"
+    unsafe = "file:///C:/example.txt"
+    org = _org(1, site=False, phone=False)
+    org.source = source
+    org.phones = [Contact(kind="phone", value=phone)]
+    org.emails = [Contact(kind="email", value=email)]
+    org.websites = [Contact(kind="website", value=site)]
+    org.socials = [
+        Contact(kind="social", value=telegram, label="telegram"),
+        Contact(kind="social", value=instagram),
+        Contact(kind="social", value=whatsapp, label="whatsapp"),
+        Contact(kind="social", value=unsafe),
+    ]
+    model = OrganizationsModel()
+    screen = ResultsScreen(model)
+    screen.resize(1200, 730)
+    screen.show()
+    try:
+        opened = []
+        feedback = []
+        clipboard = Mock()
+        monkeypatch.setattr(QApplication, "clipboard", lambda: clipboard)
+        monkeypatch.setattr(QToolTip, "showText", lambda _position, text, _widget: feedback.append(text))
+        monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: opened.append(bytes(url.toEncoded())))
+        model.set_orgs([org])
+        screen.table.selectRow(0)
+        qapp.processEvents()
+        document = screen.detail.document()
+        image = document.resource(QTextDocument.ResourceType.ImageResource, QUrl("copy-icon"))
+        assert isinstance(image, QImage) and not image.isNull()
+        shown = document.toPlainText()
+        assert "example.com/catalog/…" in shown and "very-long-product-name" not in shown
+        assert "Telegram · @example" in shown
+        assert "Instagram · @example_cafe" in shown and "igsh" not in shown
+        assert "WhatsApp · +79005550000" in shown
+        copies, links = [], []
+        icon_pos = None
+        block = document.begin()
+        while block.isValid():
+            fragments = block.begin()
+            while not fragments.atEnd():
+                fragment = fragments.fragment()
+                fmt = fragment.charFormat()
+                if fmt.isImageFormat():
+                    copies.append(QUrl(fmt.anchorHref()))
+                    if icon_pos is None:
+                        icon_pos = fragment.position()
+                elif fmt.isAnchor():
+                    links.append(QUrl(fmt.anchorHref()))
+                fragments += 1
+            block = block.next()
+
+        assert icon_pos is not None
+        cursor = QTextCursor(document)
+        cursor.setPosition(icon_pos)
+        rect = screen.detail.cursorRect(cursor)
+        position = QPoint(rect.left() + 7, rect.bottom() - 6)
+        assert screen.detail.anchorAt(position).startswith("parsermaps-copy:")
+        QTest.mouseClick(screen.detail.viewport(), Qt.MouseButton.LeftButton, pos=position)
+        clipboard.setText.assert_called_once_with(site)
+        assert feedback == ["Скопировано"]
+        assert len(copies) == 1
+        for url in links:
+            screen.detail.anchorClicked.emit(url)
+        assert opened == [
+            site.encode(),
+            b"https://t.me/example",
+            instagram.encode(),
+            b"https://wa.me/79005550000?text=Hello%20%26%20welcome",
+            b"https://2gis.ru/firm/1",
+        ]
+    finally:
+        screen.close()

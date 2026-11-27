@@ -112,6 +112,8 @@ class Orchestrator:
                 city_name=spec.city_name,
                 enrich_policy=str(spec.enrich_policy),
                 max_items=spec.max_items,
+                area_key=spec.area_key,
+                area_label=spec.area_label,
             )
             self.job_id = job.id
         self._set_status("running")

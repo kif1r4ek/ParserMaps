@@ -8,7 +8,9 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QPushButton, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QWidget
+
+from parser_maps.ui.widgets import JobButton
 
 
 class JobControls(QWidget):
@@ -22,9 +24,9 @@ class JobControls(QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(8)
 
-        self.pause_btn = QPushButton("Пауза")
+        self.pause_btn = JobButton("Пауза")
         self.pause_btn.clicked.connect(self.pauseClicked)
-        self.stop_btn = QPushButton("Стоп")
+        self.stop_btn = JobButton("Стоп")
         self.stop_btn.clicked.connect(self.stopClicked)
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)  # индикатор активности (общий объём выдачи заранее неизвестен)

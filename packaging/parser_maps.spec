@@ -2,6 +2,8 @@
 # Включает geo.sqlite и встроенный Chromium (ms-playwright), чтобы приложение работало без установки Playwright.
 
 import os
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 from PyInstaller.building.build_main import Analysis
@@ -9,10 +11,13 @@ from PyInstaller.building.api import PYZ, EXE, COLLECT
 from PyInstaller.building.datastruct import Tree
 from PyInstaller.utils.hooks import collect_all
 
+from parser_maps.geo.db import build_search_index
+
 ROOT = Path(SPECPATH).resolve().parent  # корень репозитория
 ENTRY = ROOT / "packaging" / "run_app.py"
 
 datas = []
+datas.append((str(ROOT / "src" / "parser_maps" / "ui" / "assets"), "parser_maps/ui/assets"))
 binaries = []
 hiddenimports = ["parser_maps", "parser_maps.app.main"]
 
@@ -25,7 +30,16 @@ hiddenimports += pw_hidden
 # Справочник географии (build.bat собирает его в data/geo.sqlite до запуска PyInstaller)
 geo = ROOT / "data" / "geo.sqlite"
 if geo.exists():
-    datas.append((str(geo), "data"))
+    # Согласованный снимок: сборщик OSM может в это время дописывать исходную БД.
+    snapshot = ROOT / "build" / "packaged_geo" / "geo.sqlite"
+    snapshot.parent.mkdir(parents=True, exist_ok=True)
+    with closing(sqlite3.connect(geo.as_uri() + "?mode=ro", uri=True)) as source_db:
+        with closing(sqlite3.connect(snapshot)) as bundled_db:
+            source_db.backup(bundled_db)
+            build_search_index(bundled_db)
+            if bundled_db.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                raise SystemExit("Проверка целостности справочника не прошла — сборка остановлена")
+    datas.append((str(snapshot), "data"))
 else:
     raise SystemExit("Не найден data/geo.sqlite — сначала запустите build_geo (см. build.bat)")
 

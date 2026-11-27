@@ -36,6 +36,20 @@ jobs:
       - run: uv sync --group build
       - name: Справочник географии
         run: uv run python tools\build_geo.py
+      - name: Кэш геоданных OSM
+        uses: actions/cache@v4
+        with:
+          path: build/osm_cache
+          key: osm-areas-v2-${{ github.run_id }}
+          restore-keys: |
+            osm-areas-v2-
+            osm-areas-v1
+      - name: Границы городов и районов (OSM)
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          PARSER_MAPS_NOMINATIM_INTERVAL: "15.1"
+        run: uv run python tools\build_osm_areas.py
       - name: Chromium для сборки
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}\build\ms-playwright

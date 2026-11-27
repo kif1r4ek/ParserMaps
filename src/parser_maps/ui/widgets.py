@@ -2,7 +2,21 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QComboBox,
+    QFrame,
+    QLabel,
+    QListView,
+    QPushButton,
+    QSpinBox,
+    QStyledItemDelegate,
+    QVBoxLayout,
+    QWidget,
+)
+
+
+class JobButton(QPushButton):
+    """Кнопка запуска, паузы или остановки сбора."""
 
 
 class Card(QFrame):
@@ -24,3 +38,22 @@ class Card(QFrame):
 
     def layout_box(self) -> QVBoxLayout:
         return self._lay
+
+
+class StepSpinBox(QSpinBox):
+    """Изменяет число по шагам без автоматического выделения текста."""
+
+    def stepBy(self, steps: int) -> None:  # noqa: N802
+        super().stepBy(steps)
+        self.lineEdit().deselect()
+
+
+class ThemedComboBox(QComboBox):
+    """Рисует варианты выбора как строки списка с палитрой приложения."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        view = QListView()
+        view.setMouseTracking(True)
+        self.setView(view)
+        self.setItemDelegate(QStyledItemDelegate(self))

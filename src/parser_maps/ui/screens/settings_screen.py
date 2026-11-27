@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (
-    QComboBox,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -13,7 +12,7 @@ from PySide6.QtWidgets import (
 )
 
 from parser_maps.app.config import Settings
-from parser_maps.ui.widgets import Card
+from parser_maps.ui.widgets import Card, ThemedComboBox
 
 
 class SettingsScreen(QWidget):
@@ -33,7 +32,7 @@ class SettingsScreen(QWidget):
         appearance = Card("Оформление")
         row = QHBoxLayout()
         row.addWidget(QLabel("Тема:"))
-        self.theme_box = QComboBox()
+        self.theme_box = ThemedComboBox()
         self.theme_box.addItem("Светлая", "light")
         self.theme_box.addItem("Тёмная", "dark")
         self.theme_box.setCurrentIndex(1 if theme == "dark" else 0)
@@ -58,6 +57,13 @@ class SettingsScreen(QWidget):
         about = Card("О программе")
         about.add(QLabel("ParserMaps — сбор организаций из 2ГИС и Яндекс Карт (РФ, КЗ, РБ)."))
         about.add(QLabel("География: данные GeoNames (CC-BY 4.0)."))
+        about.add(QLabel("Границы городов и районов: © участники OpenStreetMap (ODbL 1.0)."))
+        credit = QLabel(
+            'Значок копирования — <a href="https://www.flaticon.com/free-icon/copy_6974446">'
+            "icon_small / Flaticon</a>."
+        )
+        credit.setOpenExternalLinks(True)
+        about.add(credit)
         root.addWidget(about)
         root.addStretch()
 

@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import zstandard as zstd
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from parser_maps.core.models import Contact, Organization, SourceName, WorkingHours
@@ -96,6 +96,8 @@ class JobRepository:
         city_name: str | None,
         enrich_policy: str,
         max_items: int | None = None,
+        area_key: str = "",
+        area_label: str | None = None,
     ) -> Job:
         job = Job(
             mode=mode,
@@ -104,6 +106,8 @@ class JobRepository:
             city_name=city_name,
             enrich_policy=enrich_policy,
             max_items=max_items,
+            area_key=area_key,
+            area_label=area_label,
         )
         self.s.add(job)
         self.s.flush()
@@ -138,7 +142,14 @@ class JobRepository:
         return list(self.s.scalars(select(OrgSource).where(OrgSource.job_id == job_id)))
 
     def recent_job_orgs(
-        self, *, mode: str, query: str, city_path: str, within_days: int, need_items: int | None = None
+        self,
+        *,
+        mode: str,
+        query: str,
+        city_path: str,
+        within_days: int,
+        need_items: int | None = None,
+        area_key: str = "",
     ) -> list[Organization] | None:
         """Организации недавней завершённой задачи (снимок) для повторного использования (FR-07).
 
@@ -152,6 +163,7 @@ class JobRepository:
                 Job.mode == mode,
                 Job.query == query,
                 Job.city_path == city_path,
+                func.coalesce(Job.area_key, "") == area_key,  # снимок по тем же районам
                 Job.status == "done",
                 Job.finished_at.is_not(None),
                 Job.finished_at >= cutoff,

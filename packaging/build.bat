@@ -15,6 +15,13 @@ if exist "data\geo.sqlite" (
 ) else (
     uv run python tools\build_geo.py || goto :err
 )
+rem Сборка использует уже подготовленный справочник. Полная загрузка OSM запускается отдельно,
+rem чтобы повторная упаковка .exe не зависела от доступности внешних сервисов.
+if "%PARSER_MAPS_BUILD_OSM%"=="1" (
+    uv run python tools\build_osm_areas.py || echo    ВНИМАНИЕ: загрузка OSM неполная, сохранённые границы включены
+) else (
+    echo    Использую текущий справочник. Загрузка районов: uv run python tools\build_osm_areas.py
+)
 
 echo === 3/5 Встроенный Chromium -> %BROWSERS% ===
 set PLAYWRIGHT_BROWSERS_PATH=%BROWSERS%

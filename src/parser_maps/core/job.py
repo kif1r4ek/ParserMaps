@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from parser_maps.core.models import EnrichPolicy, Mode, Place, SourceName
 
@@ -17,6 +17,9 @@ class JobSpec:
     lat: float | None = None  # координаты пункта (Яндекс ищет по ним)
     lon: float | None = None
     population: int = 0
+    area_wkb: bytes | None = field(default=None, repr=False)  # граница города/районов (OSM)
+    area_key: str = ""  # "" — весь пункт, иначе id выбранных районов
+    area_label: str | None = None  # «Центральный, Ленинский» — для истории
     enrich_policy: EnrichPolicy = EnrichPolicy.FILTERED
     max_items: int | None = None  # ограничение фазы 1 (None = вся выдача)
 
@@ -29,6 +32,8 @@ class JobSpec:
             lat=self.lat,
             lon=self.lon,
             population=self.population,
+            area_wkb=self.area_wkb,
+            area_key=self.area_key,
         )
 
 

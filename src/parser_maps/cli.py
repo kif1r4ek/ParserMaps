@@ -1,6 +1,7 @@
 """Консольная проверка движка до появления интерфейса.
 
     uv run python -m parser_maps.cli geo "Москва"
+    uv run python -m parser_maps.cli run yandex "Новосибирск" "кафе" --district "Центральный район"
     uv run python -m parser_maps.cli run 2gis "Москва" "кафе" --limit 40 --policy all --windows 2
 """
 
@@ -45,9 +46,20 @@ def cmd_geo(query: str) -> None:
         city = resolve_2gis(h)
         reg = h.region_name or ""
         print(f"  {h.name:24s} {h.type:8s} нас.{h.population:>9d}  {reg:24s} 2gis:{city.city_path}")
+        districts = geo.districts(h.id)
+        if districts:
+            print(f"      районы: {', '.join(d.name for d in districts)}")
 
 
-async def cmd_run(source_name: str, city_q: str, query: str, limit: int, policy: str, windows: int) -> None:
+async def cmd_run(
+    source_name: str,
+    city_q: str,
+    query: str,
+    limit: int,
+    policy: str,
+    windows: int,
+    district_names: list[str] | None = None,
+) -> None:
     settings = get_settings()
     settings.ensure_dirs()
     geo = _geo_repo()
@@ -57,6 +69,15 @@ async def cmd_run(source_name: str, city_q: str, query: str, limit: int, policy:
         return
     loc = hits[0]
     city = resolve_2gis(loc)
+    districts = []
+    if district_names:
+        wanted = {n.lower() for n in district_names}
+        districts = [d for d in geo.districts(loc.id) if d.name.lower() in wanted]
+        if len(districts) != len(wanted):
+            known = ", ".join(d.name for d in geo.districts(loc.id)) or "нет"
+            print(f"Район не найден. Районы пункта: {known}")
+            return
+    ids = sorted(d.id for d in districts) or None
     mode = Mode.YANDEX if source_name == "yandex" else Mode.TWOGIS
     print(f"Город: {loc.name} ({loc.region_name}) → {source_name}, slug 2gis={city.city_path}")
 
@@ -87,6 +108,9 @@ async def cmd_run(source_name: str, city_q: str, query: str, limit: int, policy:
             lat=loc.lat,
             lon=loc.lon,
             population=loc.population,
+            area_wkb=geo.area_wkb(loc.id, ids),
+            area_key=",".join(map(str, ids)) if ids else "",
+            area_label=", ".join(d.name for d in districts) or None,
             enrich_policy=EnrichPolicy(policy),
             max_items=limit,
         )
@@ -125,12 +149,17 @@ def main() -> None:
     r.add_argument("--limit", type=int, default=40)
     r.add_argument("--policy", choices=["none", "filtered", "all"], default="all")
     r.add_argument("--windows", type=int, default=1)
+    r.add_argument("--district", action="append", help="район (можно несколько раз)")
     args = ap.parse_args()
 
     if args.cmd == "geo":
         cmd_geo(args.query)
     elif args.cmd == "run":
-        asyncio.run(cmd_run(args.source, args.city, args.query, args.limit, args.policy, args.windows))
+        asyncio.run(
+            cmd_run(
+                args.source, args.city, args.query, args.limit, args.policy, args.windows, args.district
+            )
+        )
 
 
 if __name__ == "__main__":

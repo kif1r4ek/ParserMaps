@@ -70,6 +70,7 @@ class HybridCoordinator:
                 city_path=spec.city_path,
                 within_days=self.settings.snapshot_fresh_days,
                 need_items=spec.max_items,
+                area_key=spec.area_key,
             )
         if self._stopped:
             return []

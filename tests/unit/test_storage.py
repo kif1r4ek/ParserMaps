@@ -92,3 +92,25 @@ def test_purge_removes_old_jobs(tmp_path) -> None:
     with db.session() as s:
         assert s.get(Job, old_id) is None
         assert s.get(Job, fresh_id) is not None
+
+
+def test_snapshot_isolated_by_district_and_coverage(tmp_path) -> None:
+    db = Database(tmp_path / "t.db")
+    with db.session() as s:
+        repo = JobRepository(s)
+        job = repo.create_job(
+            mode="2gis", query="кафе", city_path="novosibirsk", city_name="Новосибирск",
+            enrich_policy="none", max_items=20, area_key="101", area_label="Центральный район",
+        )
+        repo.upsert_org(_org(), job.id)
+        job.status = "done"
+        job.finished_at = datetime.now()
+    with db.session() as s:
+        repo = JobRepository(s)
+        options = dict(mode="2gis", query="кафе", city_path="novosibirsk", within_days=30)
+        cached = repo.recent_job_orgs(**options, area_key="101", need_items=10)
+        assert cached is not None and len(cached) == 1
+        assert repo.recent_job_orgs(**options, area_key="102", need_items=10) is None
+        assert repo.recent_job_orgs(**options, area_key="", need_items=10) is None
+        assert repo.recent_job_orgs(**options, area_key="101", need_items=30) is None
+        assert repo.recent_job_orgs(**options, area_key="101", need_items=None) is None

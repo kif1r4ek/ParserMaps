@@ -25,10 +25,12 @@ from playwright.async_api import Response
 from parser_maps.browser.pool import BrowserPool, BrowserSession
 from parser_maps.core.models import Organization, Place, SourceName
 from parser_maps.core.ratelimit import AdaptiveRateLimiter
+from parser_maps.geo.area import load_area
 from parser_maps.sources.yandex.parse import parse_search_page, parse_state
 from parser_maps.sources.yandex.tiling import (
     MAX_Z,
     SPLIT_AT,
+    BBox,
     Tile,
     cover,
     looks_dense,
@@ -216,19 +218,33 @@ class YandexSource:
                     yield org
             return
 
-        area = seed_bbox(lat, lon, place.population)
+        # Область: граница города/районов из OSM, иначе — оценка по населению.
+        polygon = load_area(place.area_wkb) if place.area_wkb else None
+        area = BBox(*polygon.bounds) if polygon else seed_bbox(lat, lon, place.population)
         keep = area.expand(0.15)  # квадраты на краю шире области — дальние организации отсекаем
-        tiles = cover(area)
+
+        def useful(tile: Tile) -> bool:
+            if polygon is None:
+                return True
+            dlon, dlat = tile.span_deg()
+            return polygon.intersects_box(
+                tile.lon - dlon / 2, tile.lat - dlat / 2, tile.lon + dlon / 2, tile.lat + dlat / 2
+            )
+
+        tiles = [t for t in cover(area) if useful(t)] or cover(area)[:1]
         logger.info(
-            "Яндекс: область {:.1f}×{:.1f} км, стартовых квадратов {} (z={}), окон поиска {}",
-            area.width_km, area.height_km, len(tiles), tiles[0].z, self.search_windows,
+            "Яндекс: область {:.1f}×{:.1f} км ({}), стартовых квадратов {} (z={}), окон поиска {}",
+            area.width_km, area.height_km, "граница OSM" if polygon else "оценка по населению",
+            len(tiles), tiles[0].z, self.search_windows,
         )
 
         def accept(org: Organization) -> bool:
             if not org.source_id or org.source_id in seen:
                 return False
-            if org.lat is not None and org.lon is not None and not keep.contains(org.lat, org.lon):
-                return False
+            if org.lat is not None and org.lon is not None:
+                inside = polygon.contains(org.lat, org.lon) if polygon else keep.contains(org.lat, org.lon)
+                if not inside:
+                    return False
             seen.add(org.source_id)
             return True
 
@@ -262,7 +278,7 @@ class YandexSource:
                         url = self._tile_url(base, query, tile)
                         saturated = await self._scan_tile(session, url, tile, out)
                     if saturated and tile.z < MAX_Z:
-                        children = split(tile)
+                        children = [c for c in split(tile) if useful(c)]
                         stats["split"] += 1
                     stats["done"] += 1
                 except asyncio.CancelledError:

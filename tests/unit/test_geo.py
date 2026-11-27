@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
+
 import pytest
 from sqlalchemy.orm import Session
 
-from parser_maps.geo.db import make_geo_engine
+from parser_maps.geo.db import build_search_index, make_geo_engine
 from parser_maps.geo.repository import GeoRepository
 from parser_maps.geo.schema import Country, GeoBase, Locality, Region
 
 
-@pytest.fixture
-def geo_db(tmp_path):
+@pytest.fixture(params=[False, True], ids=["legacy", "indexed"])
+def geo_db(tmp_path, request):
     path = tmp_path / "geo.sqlite"
     engine = make_geo_engine(path)
     GeoBase.metadata.create_all(engine)
@@ -25,11 +28,16 @@ def geo_db(tmp_path):
                          type="city", feature_code="PPLC", population=10381222, lat=55.75, lon=37.62),
                 Locality(id=101, country_code="RU", admin1_code="47", name="Мытищи", name_ascii="Mytishchi",
                          type="city", feature_code="PPLA2", population=180000, lat=55.9, lon=37.7),
+                Locality(id=103, country_code="RU", admin1_code="48", name="Мос", name_ascii="Mos",
+                         type="town", feature_code="PPL", population=50, lat=55.6, lon=36.9),
                 Locality(id=102, country_code="RU", admin1_code="47", name="Малые Вязёмы", name_ascii="Malye",
                          type="village", feature_code="PPL", population=600, lat=55.6, lon=36.9),
             ]
         )
         s.commit()
+    if request.param:
+        with closing(sqlite3.connect(path)) as db:
+            build_search_index(db)
     return GeoRepository(path)
 
 
@@ -42,8 +50,18 @@ def test_countries_and_regions(geo_db) -> None:
 def test_search_prefix_and_population_order(geo_db) -> None:
     hits = geo_db.search_localities("М", country_code="RU")
     # префикс по имени, сортировка по населению (крупные выше)
-    assert [h.name for h in hits] == ["Москва", "Мытищи", "Малые Вязёмы"]
+    assert [h.name for h in hits] == ["Москва", "Мытищи", "Малые Вязёмы", "Мос"]
     assert hits[0].region_name == "Москва"
+
+
+@pytest.mark.parametrize("query", ["москва", "МОСКВА", "moscow", "MOSCOW"])
+def test_search_ignores_case_in_russian_and_latin(geo_db, query) -> None:
+    assert [h.id for h in geo_db.search_localities(query, country_code="RU")] == [100]
+
+
+@pytest.mark.parametrize("query", ["малые вяземы", "МАЛЫЕ ВЯЗЁМЫ"])
+def test_search_ignores_yo_variant(geo_db, query) -> None:
+    assert [h.id for h in geo_db.search_localities(query, country_code="RU")] == [102]
 
 
 def test_filter_by_type_and_region(geo_db) -> None:
@@ -62,3 +80,13 @@ def test_get_locality(geo_db) -> None:
     loc = geo_db.get_locality(101)
     assert loc is not None and loc.name == "Мытищи" and loc.region_name == "Московская Область"
     assert geo_db.get_locality(999) is None
+
+
+@pytest.mark.parametrize("query", ["Мос", "MOS"])
+def test_exact_name_precedes_larger_prefix_before_limit(geo_db, query) -> None:
+    assert [h.id for h in geo_db.search_localities(query, limit=1)] == [103]
+
+
+@pytest.mark.parametrize("query", ["%", "_"])
+def test_wildcards_are_literal(geo_db, query) -> None:
+    assert geo_db.search_localities(query) == []

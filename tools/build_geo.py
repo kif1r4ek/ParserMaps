@@ -12,16 +12,18 @@ from __future__ import annotations
 
 import io
 import re
+import sqlite3
 import sys
 import urllib.request
 import zipfile
+from contextlib import closing
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from sqlalchemy.orm import Session  # noqa: E402
 
-from parser_maps.geo.db import make_geo_engine  # noqa: E402
+from parser_maps.geo.db import build_search_index, make_geo_engine  # noqa: E402
 from parser_maps.geo.schema import Country, GeoBase, Locality, Region  # noqa: E402
 
 COUNTRIES = {"RU": "Россия", "KZ": "Казахстан", "BY": "Беларусь"}
@@ -139,6 +141,8 @@ def main() -> None:
             total_l += loc
             s.commit()
             print(f"  регионов: {r}, населённых пунктов: {loc}")
+    with closing(sqlite3.connect(out)) as db:
+        build_search_index(db)
     size_mb = out.stat().st_size / 1024 / 1024
     print(f"\nГотово: {out}  ({size_mb:.1f} МБ), регионов {total_r}, пунктов {total_l}")
 

@@ -10,7 +10,6 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QRadioButton,
-    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -21,14 +20,29 @@ from parser_maps.geo.city_resolver import resolve_2gis
 from parser_maps.geo.repository import GeoRepository, LocalityHit
 from parser_maps.ui.geo_picker import GeoPicker
 from parser_maps.ui.job_controls import JobControls
-from parser_maps.ui.widgets import Card
+from parser_maps.ui.widgets import Card, JobButton, StepSpinBox
 
 _MODES = [("2ГИС", Mode.TWOGIS, True), ("Яндекс Карты", Mode.YANDEX, True), ("Гибрид", Mode.HYBRID, True)]
 _SOURCE_NAME = {Mode.TWOGIS: "2gis", Mode.YANDEX: "yandex", Mode.HYBRID: "hybrid"}
 _POLICIES = [
-    ("Без сайта (рекомендуется)", EnrichPolicy.FILTERED),
-    ("Все карточки", EnrichPolicy.ALL),
-    ("Не открывать карточки", EnrichPolicy.NONE),
+    (
+        "Без сайта (рекомендуется)",
+        EnrichPolicy.FILTERED,
+        "В 2ГИС проверяет сайт и контакты в каждой карточке.\n"
+        "В Яндексе ищет описание только у организаций, чей сайт не указан в списке.",
+    ),
+    (
+        "Все карточки",
+        EnrichPolicy.ALL,
+        "Открывает все карточки. В 2ГИС догружает контакты и сайты,\n"
+        "в Яндексе — описание организации, если оно доступно.",
+    ),
+    (
+        "Быстрый сбор",
+        EnrichPolicy.NONE,
+        "Берёт данные из списка: название, адрес и ссылку на карточку.\n"
+        "В Яндексе — также телефоны и сайты, если они указаны. Карточки не открывает.",
+    ),
 ]
 
 
@@ -56,6 +70,7 @@ class ParsingScreen(QWidget):
         self._mode_group = QButtonGroup(self)
         for label, mode, enabled in _MODES:
             btn = QPushButton(label)
+            btn.setObjectName("SourceMode")
             btn.setCheckable(True)
             btn.setEnabled(enabled)
             btn.setChecked(mode is Mode.TWOGIS)
@@ -84,8 +99,10 @@ class ParsingScreen(QWidget):
         self._policy_group = QButtonGroup(self)
         pol_row = QHBoxLayout()
         pol_row.addWidget(QLabel("Карточки:"))
-        for i, (label, _policy) in enumerate(_POLICIES):
+        for i, (label, _policy, hint) in enumerate(_POLICIES):
             rb = QRadioButton(label)
+            rb.setToolTip(hint)
+            rb.setAccessibleDescription(hint)
             rb.setChecked(i == 0)
             self._policy_group.addButton(rb, i)
             pol_row.addWidget(rb)
@@ -94,13 +111,13 @@ class ParsingScreen(QWidget):
 
         params_row = QHBoxLayout()
         params_row.addWidget(QLabel("Окон браузера:"))
-        self.windows = QSpinBox()
+        self.windows = StepSpinBox()
         self.windows.setRange(1, 6)
         self.windows.setValue(3)  # 3 окна ≈ 1.8× к обогащению против 1 (замер tools/bench_enrich.py)
         params_row.addWidget(self.windows)
         params_row.addSpacing(20)
         params_row.addWidget(QLabel("Лимит (0 — без лимита):"))
-        self.limit = QSpinBox()
+        self.limit = StepSpinBox()
         self.limit.setRange(0, 100000)
         self.limit.setValue(0)
         self.limit.setSingleStep(50)
@@ -111,7 +128,7 @@ class ParsingScreen(QWidget):
 
         # управление: «Запустить» + общий блок «Пауза / Стоп / статус» (состояние задаёт главное окно)
         ctrl = QHBoxLayout()
-        self.start_btn = QPushButton("Запустить")
+        self.start_btn = JobButton("Запустить")
         self.start_btn.setObjectName("Primary")
         self.start_btn.clicked.connect(self._on_start)
         self.controls = JobControls()
@@ -136,6 +153,11 @@ class ParsingScreen(QWidget):
         if not query:
             self.update_progress("Введите нишу (поисковый запрос)")
             return
+        districts = self.geo_picker.selected_districts()
+        if districts == []:
+            self.update_progress("Выберите хотя бы один район")
+            return
+        ids = sorted(d.id for d in districts) if districts else None
         city = resolve_2gis(self.locality)
         policy = _POLICIES[self._policy_group.checkedId()][1]
         limit = self.limit.value() or None
@@ -148,6 +170,9 @@ class ParsingScreen(QWidget):
             lat=self.locality.lat,
             lon=self.locality.lon,
             population=self.locality.population,
+            area_wkb=self.geo.area_wkb(self.locality.id, ids),
+            area_key=",".join(map(str, ids)) if ids else "",
+            area_label=", ".join(d.name for d in districts) if districts else None,
             enrich_policy=policy,
             max_items=limit,
         )

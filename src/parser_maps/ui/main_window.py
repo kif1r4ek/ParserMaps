@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QScrollArea,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -26,6 +27,7 @@ from parser_maps.core.models import Organization
 from parser_maps.geo.repository import GeoRepository
 from parser_maps.storage.db import Database
 from parser_maps.storage.repository import JobRepository, row_to_org
+from parser_maps.ui.motion import install_hover_motion
 from parser_maps.ui.screens.history import HistoryScreen
 from parser_maps.ui.screens.hybrid import HybridScreen
 from parser_maps.ui.screens.parsing import ParsingScreen
@@ -76,7 +78,11 @@ class MainWindow(QWidget):
         self.settings_screen = SettingsScreen(settings, self.theme)
 
         self.stack = QStackedWidget()
-        for w in (self.parsing, self.results, self.hybrid, self.history, self.settings_screen):
+        parsing_scroll = QScrollArea()
+        parsing_scroll.setObjectName("PageScroll")
+        parsing_scroll.setWidgetResizable(True)
+        parsing_scroll.setWidget(self.parsing)
+        for w in (parsing_scroll, self.results, self.hybrid, self.history, self.settings_screen):
             self.stack.addWidget(w)
 
         nav = self._build_nav()
@@ -87,6 +93,7 @@ class MainWindow(QWidget):
         layout.addWidget(self.stack, 1)
 
         self._wire()
+        install_hover_motion(self)
         self.history.reload()
 
     # --- навигация ---

@@ -17,6 +17,7 @@ from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 from parser_maps.browser.pool import BrowserPool, BrowserSession
 from parser_maps.core.models import Organization, Place, SourceName
 from parser_maps.core.ratelimit import AdaptiveRateLimiter
+from parser_maps.geo.area import load_area
 from parser_maps.sources.twogis.locality import (
     ProjectCache,
     TwoGisProject,
@@ -112,6 +113,15 @@ class TwoGisSource:
             await asyncio.sleep(0.15)
         return []
 
+    async def _dismiss_onboarding(self, session: BrowserSession) -> bool:
+        """Закрыть подсказку 2ГИС об ИИ: её подложка перекрывает пагинацию."""
+        popover = session.page.locator("#popover")
+        if not await popover.get_by_text("ИИ поможет исследовать город", exact=True).is_visible():
+            return False
+        await popover.get_by_role("button", name="Скрыть", exact=True).click(timeout=3000)
+        logger.debug("2GIS: закрыта подсказка об ИИ")
+        return True
+
     async def _resolve_project(
         self,
         session: BrowserSession,
@@ -189,12 +199,17 @@ class TwoGisSource:
                 inner = project.slug != city_path and bool(city_name)
                 text = f"{query} {city_name}" if inner else query
 
+                # Граница города/выбранных районов (OSM): 2ГИС ищет по всему проекту, отсекаем лишнее.
+                polygon = load_area(place.area_wkb) if place.area_wkb else None
+
                 def accept(org: Organization) -> bool:
                     if not org.source_id or org.source_id in seen:
                         return False
                     seen.add(org.source_id)
                     if project.domain != "ru":  # ссылка на карточку в домене страны (2gis.kz/2gis.by)
                         org.card_url = f"https://2gis.{project.domain}/firm/{org.source_id}"
+                    if polygon and org.lat is not None and org.lon is not None:
+                        return polygon.contains(org.lat, org.lon)  # граница точнее фильтра по пункту
                     if inner and city_name:
                         return item_in_locality(org.raw or {}, name=city_name, lat=lat, lon=lon)
                     return True
@@ -233,7 +248,14 @@ class TwoGisSource:
                         logger.info("Ссылка на страницу {} не найдена — конец выдачи", page_no)
                         break
                     await self.limiter.acquire()
-                    await nxt.click()
+                    await self._dismiss_onboarding(session)
+                    try:
+                        await nxt.click(timeout=5000)
+                    except PlaywrightTimeoutError:
+                        # Подсказка может появиться уже во время первого клика.
+                        if not await self._dismiss_onboarding(session):
+                            raise
+                        await nxt.click(timeout=5000)
                     try:
                         orgs = await asyncio.wait_for(queue.get(), timeout=_RESPONSE_TIMEOUT)
                     except TimeoutError:

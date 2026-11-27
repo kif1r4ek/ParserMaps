@@ -64,7 +64,9 @@ class HybridScreen(QWidget):
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
-        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.horizontalHeader().setStretchLastSection(False)
+        for i, width in enumerate((220, 80, 90, 120, 175, 185, 170, 180, 220, 220)):
+            self.table.setColumnWidth(i, width)
         root.addWidget(self.table)
 
         hint = QLabel("Жёлтым подсвечены поля, где 2ГИС и Яндекс расходятся.")

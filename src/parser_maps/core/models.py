@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
@@ -38,6 +38,10 @@ class Place:
     lat: float | None = None
     lon: float | None = None
     population: int = 0  # 0 — неизвестно (у многих сёл в GeoNames); влияет на оценку площади пункта
+    # Граница области поиска (WKB, OSM): город целиком или выбранные районы. None — границ нет,
+    # источник сам оценивает область (Яндекс — по населению, 2ГИС — по проекту/пункту).
+    area_wkb: bytes | None = field(default=None, repr=False)
+    area_key: str = ""  # "" — весь пункт; иначе id выбранных районов («1,5,9») — ключ для кэша
 
 
 class Contact(BaseModel):

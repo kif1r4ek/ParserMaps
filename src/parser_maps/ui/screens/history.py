@@ -52,7 +52,9 @@ class HistoryScreen(QWidget):
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.verticalHeader().setVisible(False)
-        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.horizontalHeader().setStretchLastSection(False)
+        for i, width in enumerate((150, 100, 180, 250, 110, 130)):
+            self.table.setColumnWidth(i, width)
         self.table.doubleClicked.connect(self._open_selected)
         root.addWidget(self.table)
 
@@ -68,7 +70,7 @@ class HistoryScreen(QWidget):
                     j.created_at.strftime("%Y-%m-%d %H:%M") if j.created_at else "",
                     str(j.mode),
                     j.query,
-                    j.city_name or j.city_path,
+                    _place_label(j),
                     j.status,
                     str(counts.get(j.id, 0)),
                 )
@@ -88,3 +90,12 @@ class HistoryScreen(QWidget):
         idx = next(iter(rows))
         if 0 <= idx < len(self._job_ids):
             self.openJob.emit(self._job_ids[idx])
+
+
+def _place_label(job: Job) -> str:
+    """«Новосибирск» или «Новосибирск: Центральный район, …» для задачи по районам."""
+    city = job.city_name or job.city_path
+    if not job.area_label:
+        return city
+    label = job.area_label if len(job.area_label) <= 60 else job.area_label[:57] + "…"
+    return f"{city}: {label}"

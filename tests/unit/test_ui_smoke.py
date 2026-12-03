@@ -24,6 +24,19 @@ def qapp():
     yield app
 
 
+@pytest.fixture
+def window_settings(tmp_path, monkeypatch):
+    from test_geo_areas import _geo
+
+    from parser_maps.app.config import Settings
+
+    _geo(tmp_path)
+    monkeypatch.setattr("parser_maps.ui.main_window._geo_path", lambda settings: settings.geo_db_path)
+    settings = Settings(data_dir=tmp_path)
+    settings.ensure_dirs()
+    return settings
+
+
 def _org(i: int, *, site: bool, phone: bool) -> Organization:
     return Organization(
         source=SourceName.TWOGIS,
@@ -58,14 +71,10 @@ def test_results_screen_export(qapp, tmp_path) -> None:
     assert n == 1  # экспортируется только отфильтрованное
 
 
-def test_main_window_constructs(qapp, tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("PARSER_MAPS_HOME", str(tmp_path))
-    from parser_maps.app.config import Settings
+def test_main_window_constructs(qapp, window_settings) -> None:
     from parser_maps.ui.main_window import MainWindow
 
-    settings = Settings(data_dir=tmp_path)
-    settings.ensure_dirs()
-    win = MainWindow(settings)
+    win = MainWindow(window_settings)
     assert win.stack.count() == 5
     # переключение экранов
     win._goto(1)
@@ -93,11 +102,10 @@ class _StubService:
         self.calls.append("shutdown")
 
 
-def test_job_controls_on_results_screen(qapp, tmp_path) -> None:
-    from parser_maps.app.config import Settings
+def test_job_controls_on_results_screen(qapp, window_settings) -> None:
     from parser_maps.ui.main_window import MainWindow
 
-    win = MainWindow(Settings(data_dir=tmp_path))
+    win = MainWindow(window_settings)
     res, par = win.results.controls, win.parsing.controls
     # без задачи кнопки на «Результатах» скрыты, на «Парсинге» — неактивны
     assert res.stop_btn.isHidden() and not par.stop_btn.isEnabled()
@@ -160,15 +168,14 @@ def test_geo_picker_districts(qapp, tmp_path) -> None:
     assert picker.selected_districts() == []  # ничего не выбрано — экран не даст запустить
 
 
-def test_hover_animation_preserves_clicks(qapp, tmp_path) -> None:
+def test_hover_animation_preserves_clicks(qapp, window_settings) -> None:
     from PySide6.QtCore import QEvent, Qt
     from PySide6.QtTest import QTest
 
-    from parser_maps.app.config import Settings
     from parser_maps.ui.main_window import MainWindow
     from parser_maps.ui.motion import _HoverGlow
 
-    win = MainWindow(Settings(data_dir=tmp_path))
+    win = MainWindow(window_settings)
     win.show()
     button = win.parsing.start_btn
     glow = button.findChild(_HoverGlow)
@@ -509,20 +516,19 @@ def test_hybrid_row_opens_both_source_cards(qapp) -> None:
         qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-def test_hybrid_history_reopens_saved_pairs(qapp, tmp_path, monkeypatch) -> None:
+def test_hybrid_history_reopens_saved_pairs(qapp, window_settings, monkeypatch) -> None:
     import asyncio
     from types import SimpleNamespace
 
     from PySide6.QtCore import QEvent
 
-    from parser_maps.app.config import Settings
     from parser_maps.core.hybrid_coordinator import HybridCoordinator
     from parser_maps.core.job import JobSpec
     from parser_maps.core.models import Mode
     from parser_maps.storage.db import Database
     from parser_maps.ui.main_window import MainWindow
 
-    settings = Settings(data_dir=tmp_path)
+    settings = window_settings
     db = Database(settings.db_path)
     gis = _org(1, site=True, phone=True)
     gis.address = "ул. Парковая, 7"

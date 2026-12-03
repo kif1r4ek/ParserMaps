@@ -18,10 +18,14 @@ jobs:
       - run: uv sync --group dev
       - run: uv run ruff check .
       - run: uv run mypy src
-      - name: Тесты (Qt headless)
+      - name: Тесты движка и хранилища
         env:
           QT_QPA_PLATFORM: offscreen
-        run: uv run pytest -q
+        run: uv run pytest -q --ignore=tests/unit/test_ui_smoke.py
+      - name: Тесты интерфейса (Qt headless)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: uv run pytest -q tests/unit/test_ui_smoke.py
 
   build:
     # Сборка .exe + установщика только по тегу v*

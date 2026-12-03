@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import UTC, datetime
 
 from loguru import logger
 
@@ -23,6 +24,7 @@ from parser_maps.hybrid.runner import build_hybrid_rows
 from parser_maps.sources.factory import make_source
 from parser_maps.storage.db import Database
 from parser_maps.storage.repository import JobRepository, row_to_org
+from parser_maps.storage.schema import Job
 
 EventCb = Callable[[object], None]
 
@@ -44,6 +46,7 @@ class HybridCoordinator:
         self.on_event = on_event or (lambda e: None)
         self._orchestrators: list[Orchestrator] = []
         self._stopped = False
+        self.job_id: int | None = None
         # Делим окна пула между двумя источниками (минимум по одному на источник).
         self._workers_per_source = max(1, pool.size // 2)
 
@@ -102,29 +105,58 @@ class HybridCoordinator:
         return collected
 
     async def run(self, spec: JobSpec) -> HybridReady:
-        self.on_event(Progress(Phase.PLANNING, message="Гибрид: сбор 2ГИС и Яндекс"))
-        gis_orgs, yandex_orgs = await asyncio.gather(
-            self._source_orgs(spec, "2gis"),
-            self._source_orgs(spec, "yandex"),
-        )
-        self.on_event(Progress(Phase.ENRICH, message="Сопоставление карточек…"))
-        rows = build_hybrid_rows(
-            gis_orgs,
-            yandex_orgs,
-            country_code=spec.country_code,
-            threshold=self.settings.hybrid_score_threshold,
-            max_distance_m=self.settings.hybrid_max_distance_m,
-        )
-        matched = sum(1 for r in rows if r.status == "both")
-        only_2gis = sum(1 for r in rows if r.status == "2gis")
-        only_yandex = sum(1 for r in rows if r.status == "yandex")
-        result = HybridReady(rows=rows, matched=matched, only_2gis=only_2gis, only_yandex=only_yandex)
+        with self.db.session() as s:
+            job = JobRepository(s).create_job(
+                mode=str(Mode.HYBRID),
+                query=spec.query,
+                city_path=spec.city_path,
+                city_name=spec.city_name,
+                enrich_policy=str(spec.enrich_policy),
+                max_items=spec.max_items,
+                area_key=spec.area_key,
+                area_label=spec.area_label,
+            )
+            job.status = "running"
+            self.job_id = job.id
+
+        try:
+            self.on_event(Progress(Phase.PLANNING, message="Гибрид: сбор 2ГИС и Яндекс"))
+            gis_orgs, yandex_orgs = await asyncio.gather(
+                self._source_orgs(spec, "2gis"),
+                self._source_orgs(spec, "yandex"),
+            )
+            self.on_event(Progress(Phase.ENRICH, message="Сопоставление карточек…"))
+            rows = build_hybrid_rows(
+                gis_orgs,
+                yandex_orgs,
+                country_code=spec.country_code,
+                threshold=self.settings.hybrid_score_threshold,
+                max_distance_m=self.settings.hybrid_max_distance_m,
+            )
+            result = HybridReady.from_rows(rows)
+            self._finish_history("stopped" if self._stopped else "done", result)
+        except asyncio.CancelledError:
+            self._finish_history("stopped")
+            raise
+        except Exception:
+            self._finish_history("error")
+            raise
+
         self.on_event(result)
         self.on_event(
             Progress(
                 Phase.DONE,
-                message=(f"Гибрид: совпало {matched}, только 2ГИС {only_2gis}, "
-                         f"только Яндекс {only_yandex}"),
+                message=(f"Гибрид: совпало {result.matched}, только 2ГИС {result.only_2gis}, "
+                         f"только Яндекс {result.only_yandex}"),
             )
         )
         return result
+
+    def _finish_history(self, status: str, result: HybridReady | None = None) -> None:
+        with self.db.session() as s:
+            job = s.get(Job, self.job_id)
+            assert job is not None
+            if result is not None:
+                JobRepository(s).save_hybrid_result(job, result)
+            job.status = status
+            job.finished_at = datetime.now(UTC).replace(tzinfo=None)

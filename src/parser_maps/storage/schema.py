@@ -74,3 +74,12 @@ class OrgSource(Base):
     fetched_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
 
     job: Mapped[Job] = relationship(back_populates="orgs")
+
+
+class ProcessedLead(Base):
+    """Отметка карточки, общая для её появлений в результатах разных задач."""
+
+    __tablename__ = "processed_lead"
+
+    source: Mapped[str] = mapped_column(String(16), primary_key=True)
+    source_id: Mapped[str] = mapped_column(String(64), primary_key=True)

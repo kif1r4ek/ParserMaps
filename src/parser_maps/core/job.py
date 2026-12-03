@@ -22,6 +22,7 @@ class JobSpec:
     area_label: str | None = None  # «Центральный, Ленинский» — для истории
     enrich_policy: EnrichPolicy = EnrichPolicy.FILTERED
     max_items: int | None = None  # ограничение фазы 1 (None = вся выдача)
+    whole_country: bool = False
 
     @property
     def place(self) -> Place:
@@ -34,6 +35,7 @@ class JobSpec:
             population=self.population,
             area_wkb=self.area_wkb,
             area_key=self.area_key,
+            whole_country=self.whole_country,
         )
 
 

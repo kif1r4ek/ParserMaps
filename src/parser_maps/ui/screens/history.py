@@ -13,7 +13,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
+from sqlalchemy.orm import defer
 
 from parser_maps.storage.db import Database
 from parser_maps.storage.schema import Job, OrgSource
@@ -63,18 +64,24 @@ class HistoryScreen(QWidget):
             counts = dict(
                 s.execute(select(OrgSource.job_id, func.count(OrgSource.id)).group_by(OrgSource.job_id)).all()
             )
-            jobs = list(s.scalars(select(Job).order_by(Job.created_at.desc()).limit(200)))
+            hybrid_count = case(
+                (Job.mode == "hybrid", func.json_extract(Job.stats_json, "$.row_count")),
+            )
+            jobs = s.execute(
+                select(Job, hybrid_count).options(defer(Job.stats_json))
+                .order_by(Job.created_at.desc(), Job.id.desc()).limit(200)
+            )
             rows = [
                 (
                     j.id,
                     j.created_at.strftime("%Y-%m-%d %H:%M") if j.created_at else "",
-                    str(j.mode),
+                    "Гибрид" if j.mode == "hybrid" else str(j.mode),
                     j.query,
                     _place_label(j),
                     j.status,
-                    str(counts.get(j.id, 0)),
+                    str(count if count is not None else counts.get(j.id, 0)),
                 )
-                for j in jobs
+                for j, count in jobs
             ]
         self.table.setRowCount(len(rows))
         self._job_ids = []

@@ -18,6 +18,8 @@ ENTRY = ROOT / "packaging" / "run_app.py"
 APP_ICON = ROOT / "packaging" / "app.ico"
 
 datas = [(str(APP_ICON), "packaging")]
+datas += [(str(ROOT / "data" / name), "data")
+          for name in ("niches.json", "country_areas.json", "twogis_projects.json")]
 datas.append((str(ROOT / "src" / "parser_maps" / "ui" / "assets"), "parser_maps/ui/assets"))
 binaries = []
 hiddenimports = ["parser_maps", "parser_maps.app.main"]

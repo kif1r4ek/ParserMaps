@@ -23,6 +23,12 @@ class DistrictInfo:
 
 
 @dataclass(frozen=True)
+class CountryHit:
+    code: str
+    name: str
+
+
+@dataclass(frozen=True)
 class LocalityHit:
     id: int
     name: str

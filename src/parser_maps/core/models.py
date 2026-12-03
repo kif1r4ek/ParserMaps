@@ -30,7 +30,7 @@ class EnrichPolicy(StrEnum):
 
 @dataclass(frozen=True)
 class Place:
-    """Населённый пункт задачи — всё, что источнику нужно знать о «где искать»."""
+    """Область задачи — населённый пункт, выбранные районы или страна."""
 
     city_path: str  # догадка слага города по имени (2ГИС уточняет проект по координатам)
     name: str | None = None
@@ -42,6 +42,7 @@ class Place:
     # источник сам оценивает область (Яндекс — по населению, 2ГИС — по проекту/пункту).
     area_wkb: bytes | None = field(default=None, repr=False)
     area_key: str = ""  # "" — весь пункт; иначе id выбранных районов («1,5,9») — ключ для кэша
+    whole_country: bool = False
 
 
 class Contact(BaseModel):

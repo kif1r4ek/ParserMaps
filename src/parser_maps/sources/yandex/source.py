@@ -25,7 +25,8 @@ from playwright.async_api import Response
 from parser_maps.browser.pool import BrowserPool, BrowserSession
 from parser_maps.core.models import Organization, Place, SourceName
 from parser_maps.core.ratelimit import AdaptiveRateLimiter
-from parser_maps.geo.area import load_area
+from parser_maps.geo.area import Area, load_area
+from parser_maps.geo.country import country_area
 from parser_maps.sources.yandex.parse import parse_search_page, parse_state
 from parser_maps.sources.yandex.tiling import (
     MAX_Z,
@@ -33,9 +34,11 @@ from parser_maps.sources.yandex.tiling import (
     BBox,
     Tile,
     cover,
+    cover_country,
     looks_dense,
     seed_bbox,
     split,
+    tile_intersects,
 )
 
 _SEARCH_MARKER = "/maps/api/search"
@@ -203,48 +206,52 @@ class YandexSource:
         place: Place,
         max_items: int | None = None,
     ) -> AsyncGenerator[Organization, None]:
-        async with self.pool.acquire() as session:
-            base, state = await self._canonical(session, query, place.lat, place.lon)
-        first, _ = parse_state(state) if state else ([], None)
         lat, lon = place.lat, place.lon
+        base: str | None = None
+        first: list[Organization] = []
         seen: set[str] = set()
         emitted = 0
-        if lat is None or lon is None:
-            # без координат квадраты не построить — отдаём первую страницу
-            logger.warning("Яндекс: нет координат пункта — только первая страница выдачи")
-            for org in first:
-                if org.source_id not in seen:
-                    seen.add(org.source_id)
-                    yield org
-            return
+        keep: BBox | None = None
+        polygon: Area | None = None
 
-        # Область: граница города/районов из OSM, иначе — оценка по населению.
-        polygon = load_area(place.area_wkb) if place.area_wkb else None
-        area = BBox(*polygon.bounds) if polygon else seed_bbox(lat, lon, place.population)
-        keep = area.expand(0.15)  # квадраты на краю шире области — дальние организации отсекаем
-
-        def useful(tile: Tile) -> bool:
-            if polygon is None:
-                return True
-            dlon, dlat = tile.span_deg()
-            return polygon.intersects_box(
-                tile.lon - dlon / 2, tile.lat - dlat / 2, tile.lon + dlon / 2, tile.lat + dlat / 2
+        if place.whole_country:
+            polygon = country_area(place.country_code)
+            tiles = cover_country(polygon)
+            logger.info("Яндекс: страна {}, стартовых квадратов {}", place.country_code, len(tiles))
+        else:
+            async with self.pool.acquire() as session:
+                base, state = await self._canonical(session, query, lat, lon)
+            first, _ = parse_state(state) if state else ([], None)
+            if lat is None or lon is None:
+                logger.warning("Яндекс: нет координат пункта — только первая страница выдачи")
+                for org in first:
+                    if org.source_id not in seen:
+                        seen.add(org.source_id)
+                        yield org
+                return
+            polygon = load_area(place.area_wkb) if place.area_wkb else None
+            bounds = BBox(*polygon.bounds) if polygon else seed_bbox(lat, lon, place.population)
+            keep = bounds.expand(0.15)
+            seeds = cover(bounds)
+            tiles = [t for t in seeds if polygon is None or tile_intersects(polygon, t)] or seeds[:1]
+            logger.info(
+                "Яндекс: область {:.1f}×{:.1f} км, стартовых квадратов {}, окон поиска {}",
+                bounds.width_km, bounds.height_km, len(tiles), self.search_windows,
             )
 
-        tiles = [t for t in cover(area) if useful(t)] or cover(area)[:1]
-        logger.info(
-            "Яндекс: область {:.1f}×{:.1f} км ({}), стартовых квадратов {} (z={}), окон поиска {}",
-            area.width_km, area.height_km, "граница OSM" if polygon else "оценка по населению",
-            len(tiles), tiles[0].z, self.search_windows,
-        )
+        def useful(tile: Tile) -> bool:
+            return polygon is None or tile_intersects(polygon, tile)
 
         def accept(org: Organization) -> bool:
             if not org.source_id or org.source_id in seen:
                 return False
             if org.lat is not None and org.lon is not None:
-                inside = polygon.contains(org.lat, org.lon) if polygon else keep.contains(org.lat, org.lon)
-                if not inside:
+                if polygon is not None and not polygon.contains(org.lat, org.lon):
                     return False
+                if polygon is None and keep is not None and not keep.contains(org.lat, org.lon):
+                    return False
+            elif place.whole_country:
+                return False
             seen.add(org.source_id)
             return True
 
@@ -304,6 +311,8 @@ class YandexSource:
                     if max_items and emitted >= max_items:
                         logger.info("Яндекс: достигнут лимит {}", max_items)
                         return
+            if place.whole_country and stats["failed"] and not stats["done"]:
+                raise RuntimeError(f"Яндекс Карты: не удалось собрать выдачу по стране {place.country_code}")
             if runner.done() and runner.exception():
                 raise runner.exception()  # type: ignore[misc]
         finally:

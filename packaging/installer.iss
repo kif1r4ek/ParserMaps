@@ -2,7 +2,7 @@
 ; Запуск: iscc packaging\installer.iss  (после PyInstaller, см. build.bat)
 
 #define AppName "ParserMaps"
-#define AppVersion "0.0.1"
+#define AppVersion "0.0.2"
 #define AppPublisher "ParserMaps"
 #define AppExe "ParserMaps.exe"
 

@@ -94,6 +94,8 @@ class _EngineThread(QThread):
                 self.job_id = await ctrl.run(self._spec)
             else:
                 await ctrl.run(self._spec)
+                if ctrl.job_id is not None:
+                    self.job_id = ctrl.job_id
         finally:
             await pool.close()
 

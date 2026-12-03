@@ -15,11 +15,14 @@ import json
 import math
 import re
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 from loguru import logger
+
+from parser_maps.app.resources import resource_dir
 
 DOMAIN_BY_COUNTRY = {"RU": "ru", "KZ": "kz", "BY": "by"}
 
@@ -39,6 +42,12 @@ class TwoGisProject:
     @property
     def base_url(self) -> str:
         return f"https://2gis.{self.domain}/{self.slug}"
+
+
+@cache
+def country_project_aliases(code: str) -> tuple[str, ...]:
+    file = resource_dir() / "data" / "twogis_projects.json"
+    return tuple(json.loads(file.read_text(encoding="utf-8"))[code])
 
 
 def domain_for(country_code: str) -> str:

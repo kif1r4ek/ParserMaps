@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFileDialog,
@@ -11,15 +12,18 @@ from PySide6.QtWidgets import (
     QLabel,
     QMessageBox,
     QPushButton,
+    QSplitter,
     QTableView,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
+from parser_maps.core.events import HybridReady
 from parser_maps.export.hybrid_export import export_hybrid_csv, export_hybrid_xlsx
 from parser_maps.hybrid.runner import HybridRow
 from parser_maps.ui.hybrid_model import HybridModel
+from parser_maps.ui.organization_card import OrganizationCard
 
 
 class HybridScreen(QWidget):
@@ -60,14 +64,43 @@ class HybridScreen(QWidget):
         root.addLayout(bar)
 
         self.table = QTableView()
+        self.table.setObjectName("HybridTable")
         self.table.setModel(self.model)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setAlternatingRowColors(True)
         self.table.verticalHeader().setVisible(False)
         self.table.horizontalHeader().setStretchLastSection(False)
         for i, width in enumerate((220, 80, 90, 120, 175, 185, 170, 180, 220, 220)):
             self.table.setColumnWidth(i, width)
-        root.addWidget(self.table)
+        self.gis_card = OrganizationCard(show_source=False)
+        self.yandex_card = OrganizationCard(show_source=False)
+        self._details = QWidget()
+        details_layout = QHBoxLayout(self._details)
+        details_layout.setContentsMargins(0, 6, 0, 0)
+        details_layout.setSpacing(12)
+        for label, card in (("2ГИС", self.gis_card), ("Яндекс Карты", self.yandex_card)):
+            card.setPlaceholderText("Нет карточки")
+            card.setAccessibleName(f"Карточка организации в {label}")
+            heading = QLabel(label)
+            heading.setObjectName("H2")
+            column = QVBoxLayout()
+            column.setSpacing(6)
+            column.addWidget(heading)
+            column.addWidget(card)
+            details_layout.addLayout(column, 1)
+
+        split = QSplitter(Qt.Orientation.Vertical)
+        split.setObjectName("HybridSplit")
+        split.setChildrenCollapsible(False)
+        split.addWidget(self.table)
+        split.addWidget(self._details)
+        split.setStretchFactor(0, 1)
+        split.setStretchFactor(1, 1)
+        self._details.hide()
+        self.table.selectionModel().selectionChanged.connect(self._show_details)
+        self.model.modelReset.connect(self._show_details)
+        root.addWidget(split, 1)
 
         hint = QLabel("Жёлтым подсвечены поля, где 2ГИС и Яндекс расходятся.")
         hint.setObjectName("Muted")
@@ -80,7 +113,14 @@ class HybridScreen(QWidget):
         b.setCheckable(True)
         return b
 
-    def set_result(self, result) -> None:  # HybridReady
+    def _show_details(self) -> None:
+        selected = self.table.selectionModel().selectedRows()
+        row = self.model.row_at(selected[0].row()) if selected else None
+        self.gis_card.set_organization(row.gis if row else None)
+        self.yandex_card.set_organization(row.yandex if row else None)
+        self._details.setVisible(row is not None)
+
+    def set_result(self, result: HybridReady) -> None:
         self._all_rows = result.rows
         self.summary.setText(
             f"совпало {result.matched} · только 2ГИС {result.only_2gis} · только Яндекс {result.only_yandex}"

@@ -145,7 +145,8 @@ def test_geo_picker_districts(qapp, tmp_path) -> None:
     picker = GeoPicker(_geo(tmp_path))
     picker.search.setText("Новосибирск")
     _wait_for(qapp, lambda: not picker._search_running)
-    item = picker.results.item(0)
+    assert picker.results.item(0).text() == "Вся страна · Россия"
+    item = picker.results.item(1)
     assert item.data(256).id == CITY_ID
     picker._on_pick(item)
     assert not picker._district_box.isHidden() and picker.district_list.count() == 2
@@ -221,7 +222,7 @@ def test_city_input_discards_superseded_search(qapp, tmp_path, monkeypatch) -> N
     geo = _geo(tmp_path)
     picker = GeoPicker(geo)
     _wait_for(qapp, lambda: not picker._search_running)
-    old_item = picker.results.item(0)
+    old_item = picker.results.item(1)
     started, release = Event(), Event()
     queries = []
     original = geo.search_localities
@@ -245,7 +246,8 @@ def test_city_input_discards_superseded_search(qapp, tmp_path, monkeypatch) -> N
         release.set()
     _wait_for(qapp, lambda: not picker._search_running)
     assert queries == ["Н", "Нет такого города"]
-    assert picker.results.count() == 0
+    assert picker.results.count() == 1
+    assert picker.results.item(0).text() == "Вся страна · Россия"
 
 
 @pytest.mark.parametrize("source", [SourceName.TWOGIS, SourceName.YANDEX])
@@ -341,3 +343,222 @@ def test_result_contacts_open_and_copy(qapp, monkeypatch, source) -> None:
         ]
     finally:
         screen.close()
+
+
+def test_niche_picker_and_whole_country_job(qapp, tmp_path) -> None:
+    from PySide6.QtCore import QModelIndex
+    from PySide6.QtWidgets import QPushButton
+    from test_geo_areas import _geo
+
+    from parser_maps.core.models import Mode
+    from parser_maps.ui.screens.parsing import ParsingScreen
+
+    screen = ParsingScreen(_geo(tmp_path))
+    screen.show()
+    try:
+        browse = next(
+            btn for btn in screen.findChildren(QPushButton) if btn.text() == "Выбрать нишу из списка"
+        )
+        screen._set_mode(Mode.YANDEX)
+        browse.click()
+        dialog = screen._niche_picker
+        assert dialog is not None and dialog.isVisible() and dialog.sources.currentIndex() == 1
+        model = dialog.tree.model()
+        group = model.index(0, 0)
+        dialog.tree.setCurrentIndex(group)
+        assert not dialog.choose.isEnabled()
+        dialog.tree.expand(group)
+        assert model.rowCount(group) > 0
+        dialog.search.setText("СТОМАТОЛОГИЧЕСКАЯ КЛИНИКА")
+        collapsed = next(btn for btn in dialog.findChildren(QPushButton) if btn.text() == "Свернуть")
+        collapsed.click()
+        assert not dialog.isVisible()
+        browse.click()
+        assert dialog.search.text() == "СТОМАТОЛОГИЧЕСКАЯ КЛИНИКА"
+
+        parent = QModelIndex()
+        while model.rowCount(parent):
+            parent = model.index(0, 0, parent)
+        assert parent.data() == "Стоматологическая клиника"
+        dialog.tree.setCurrentIndex(parent)
+        assert dialog.choose.isEnabled()
+        dialog.choose.click()
+        assert not dialog.isVisible()
+        assert screen.niche.text() == "Стоматологическая клиника"
+
+        _wait_for(qapp, lambda: not screen.geo_picker._search_running)
+        screen.geo_picker._on_pick(screen.geo_picker.results.item(0))
+        assert screen.geo_picker._district_box.isHidden()
+        screen.limit.setValue(37)
+        jobs = []
+        screen.startRequested.connect(lambda spec, source, _: jobs.append((spec, source)))
+        screen.start_btn.click()
+        spec, source = jobs[0]
+        assert spec.query == screen.niche.text() and spec.max_items == 37
+        assert spec.place.whole_country and spec.city_path == "country:RU" and source == "yandex"
+    finally:
+        screen.close()
+
+
+def test_processed_lead_checkbox_and_bulk_reset_persist(qapp, tmp_path) -> None:
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    from parser_maps.storage.db import Database
+    from parser_maps.ui.screens.results import ResultsScreen
+
+    database = Database(tmp_path / "leads.sqlite")
+    model = OrganizationsModel(database)
+    lead = _org(1, site=False, phone=True)
+    other = _org(2, site=True, phone=True)
+    elsewhere = _org(3, site=True, phone=True)
+    model.set_orgs([lead, other, elsewhere])
+    screen = ResultsScreen(model)
+    screen.show()
+    try:
+        qapp.processEvents()
+        state = Qt.ItemDataRole.CheckStateRole
+        assert [model.headerData(i, Qt.Orientation.Horizontal) for i in range(2)] == [
+            "Обработан Лид", "Название",
+        ]
+        rect = screen.table.visualRect(model.index(0, 0))
+        click = QPoint(rect.left() + 8, rect.center().y())
+        assert model.index(0, 0).data(state) == Qt.CheckState.Unchecked
+        assert not screen.btn_clear_processed.isEnabled()
+        QTest.mouseClick(screen.table.viewport(), Qt.MouseButton.LeftButton, pos=click)
+        assert model.index(0, 0).data(state) == Qt.CheckState.Checked
+
+        assert screen.btn_clear_processed.isEnabled()
+        model.setData(model.index(1, 0), Qt.CheckState.Checked, state)
+        model.setData(model.index(2, 0), Qt.CheckState.Checked, state)
+        model.upsert(_org(1, site=False, phone=False))
+        assert model.index(0, 0).data(state) == Qt.CheckState.Checked
+        fresh = OrganizationsModel(Database(tmp_path / "leads.sqlite"))
+        fresh.set_orgs([lead])
+        assert fresh.index(0, 0).data(state) == Qt.CheckState.Checked
+
+        model.set_orgs([lead, other])
+        model.set_filter(ResultFilter(only_without_site=True))
+        assert model.rowCount() == 1
+        screen.btn_clear_processed.click()
+        assert model.index(0, 0).data(state) == Qt.CheckState.Unchecked
+        assert not screen.btn_clear_processed.isEnabled()
+
+        reopened = OrganizationsModel(Database(tmp_path / "leads.sqlite"))
+        reopened.set_orgs([lead, other, elsewhere])
+        assert [reopened.index(i, 0).data(state) for i in range(3)] == [
+            Qt.CheckState.Unchecked, Qt.CheckState.Unchecked, Qt.CheckState.Checked,
+        ]
+    finally:
+        screen.close()
+
+
+def test_hybrid_row_opens_both_source_cards(qapp) -> None:
+    from PySide6.QtCore import QEvent, Qt, QUrl
+    from PySide6.QtGui import QImage, QTextDocument
+    from PySide6.QtTest import QTest
+
+    from parser_maps.core.events import HybridReady
+    from parser_maps.core.models import WorkingHours
+    from parser_maps.hybrid.runner import HybridRow
+    from parser_maps.ui.screens.hybrid import HybridScreen
+
+    gis = _org(1, site=True, phone=True)
+    gis.address = "Адрес карточки 2ГИС"
+    gis.emails = [Contact(kind="email", value="gis@example.test")]
+    gis.working_hours = WorkingHours(around_the_clock=True)
+    yandex = _org(2, site=False, phone=False)
+    yandex.source = SourceName.YANDEX
+    yandex.address = "Адрес карточки Яндекса"
+    yandex.socials = [Contact(kind="social", value="https://t.me/example", label="telegram")]
+    yandex.description = "Описание из Яндекс Карт"
+    screen = HybridScreen()
+    screen.resize(1180, 740)
+    screen.show()
+    try:
+        screen.set_result(HybridReady(
+            rows=[HybridRow(gis.name, True, True, gis, yandex), HybridRow(gis.name, True, False, gis)],
+            matched=1, only_2gis=1,
+        ))
+        qapp.processEvents()
+        assert screen._details.isHidden()
+        for row in (0, 1):
+            rect = screen.table.visualRect(screen.model.index(row, 0))
+            QTest.mouseClick(screen.table.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
+            assert not screen._details.isHidden()
+            assert "gis@example.test" in screen.gis_card.toPlainText()
+            assert "круглосуточно" in screen.gis_card.toPlainText()
+            image = screen.gis_card.document().resource(
+                QTextDocument.ResourceType.ImageResource, QUrl("copy-icon")
+            )
+            assert isinstance(image, QImage) and not image.isNull()
+            if row == 0:
+                assert gis.address in screen.gis_card.toPlainText()
+                assert yandex.address in screen.yandex_card.toPlainText()
+                assert "Описание из Яндекс Карт" in screen.yandex_card.toPlainText()
+                assert "Telegram · @example" in screen.yandex_card.toPlainText()
+            else:
+                assert not screen.yandex_card.toPlainText()
+                assert screen.yandex_card.placeholderText() == "Нет карточки"
+
+        screen.chip_both.setChecked(True)
+        assert screen._details.isHidden()
+    finally:
+        screen.close()
+        screen.deleteLater()
+        qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+def test_hybrid_history_reopens_saved_pairs(qapp, tmp_path, monkeypatch) -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from PySide6.QtCore import QEvent
+
+    from parser_maps.app.config import Settings
+    from parser_maps.core.hybrid_coordinator import HybridCoordinator
+    from parser_maps.core.job import JobSpec
+    from parser_maps.core.models import Mode
+    from parser_maps.storage.db import Database
+    from parser_maps.ui.main_window import MainWindow
+
+    settings = Settings(data_dir=tmp_path)
+    db = Database(settings.db_path)
+    gis = _org(1, site=True, phone=True)
+    gis.address = "ул. Парковая, 7"
+    yandex = gis.model_copy(update={
+        "source": SourceName.YANDEX,
+        "card_url": "https://yandex.ru/maps/org/example/1/",
+        "description": "Описание из Яндекс Карт",
+    })
+    only_gis = _org(2, site=False, phone=False)
+    only_gis.name = "Магазин 2ГИС"
+    coordinator = HybridCoordinator(settings, SimpleNamespace(size=2), db)
+
+    async def source_orgs(_spec, source):
+        return [gis, only_gis] if source == "2gis" else [yandex]
+
+    monkeypatch.setattr(coordinator, "_source_orgs", source_orgs)
+    result = asyncio.run(coordinator.run(JobSpec(mode=Mode.HYBRID, query="кафе", city_path="moscow")))
+    assert (result.matched, result.only_2gis, result.only_yandex) == (1, 1, 0)
+    assert result.rows[0].score is not None
+    db.engine.dispose()
+
+    window = MainWindow(settings)
+    try:
+        assert window.history.table.rowCount() == 1
+        assert window.history.table.item(0, 1).text() == "Гибрид"
+        assert window.history.table.item(0, 5).text() == "2"
+        window.history.table.selectRow(0)
+        window.history.open_btn.click()
+        assert window.stack.currentWidget() is window.hybrid
+        reopened = window.hybrid.model.row_at(0)
+        assert reopened == result.rows[0]
+        window.hybrid.table.selectRow(0)
+        assert gis.address in window.hybrid.gis_card.toPlainText()
+        assert yandex.description in window.hybrid.yandex_card.toPlainText()
+    finally:
+        _wait_for(qapp, lambda: not window.parsing.geo_picker._search_running)
+        window.close()
+        window.deleteLater()
+        qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)

@@ -19,7 +19,10 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from shapely.geometry import box
+
 from parser_maps.browser.pool import VIEWPORT_H, VIEWPORT_W
+from parser_maps.geo.area import Area
 
 # Доля окна, по которой Яндекс реально ищет (часть карты закрыта панелью списка). Взято с запасом
 # в меньшую сторону: недооценка даёт перекрытие соседних квадратов (дубли снимает дедупликация),
@@ -28,6 +31,7 @@ EFF_W = 0.70
 EFF_H = 0.90
 MIN_Z = 13  # крупнее нельзя: центр квадрата в пригородном посёлке «съедает» город в квадрате
 MAX_SEED_Z = 15
+COUNTRY_SEED_Z = 9
 MAX_Z = 18
 SPLIT_AT = 600  # столько организаций в квадрате = близко к потолку (~800) → делим
 DENSE_FACTOR = 1.5  # оценка по первой странице > SPLIT_AT×DENSE_FACTOR → делим сразу
@@ -144,6 +148,39 @@ def cover(bbox: BBox) -> list[Tile]:
                     z=z,
                 )
             )
+    return tiles
+
+
+def tile_intersects(area: Area, tile: Tile) -> bool:
+    dlon, dlat = tile.span_deg()
+    return area.intersects_box(
+        tile.lon - dlon / 2, tile.lat - dlat / 2, tile.lon + dlon / 2, tile.lat + dlat / 2
+    )
+
+
+def cover_country(area: Area) -> list[Tile]:
+    """Сетка внутри границы страны, с отдельными частями по обе стороны 180°."""
+    west, south, east, north = area.bounds
+    partitions = [BBox(west, south, east, north)]
+    if east - west > 180:
+        partitions = [
+            BBox(*area.geom.intersection(box(a, south, b, north)).bounds)
+            for a, b in ((west, 0), (0, east))
+        ]
+
+    tiles = []
+    for bounds in partitions:
+        edge_lat = max(abs(bounds.south), abs(bounds.north))
+        dlon, dlat = Tile(edge_lat, 0, COUNTRY_SEED_Z).span_deg()
+        nx = max(1, math.ceil((bounds.east - bounds.west) / dlon))
+        ny = max(1, math.ceil((bounds.north - bounds.south) / dlat))
+        for iy in range(ny):
+            lat = bounds.south + (iy + 0.5) * (bounds.north - bounds.south) / ny
+            for ix in range(nx):
+                lon = bounds.west + (ix + 0.5) * (bounds.east - bounds.west) / nx
+                tile = Tile(lat, lon, COUNTRY_SEED_Z)
+                if tile_intersects(area, tile):
+                    tiles.append(tile)
     return tiles
 
 

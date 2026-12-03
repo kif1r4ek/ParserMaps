@@ -75,14 +75,24 @@ QComboBox QAbstractItemView::item {{
 QComboBox QAbstractItemView::item:hover {{ background: {c['option_hover']}; }}
 QComboBox QAbstractItemView::item:selected {{
     background: {c['option_selected']}; border-color: {c['option_border']}; color: {c['text']}; }}
-QListWidget::item:hover {{ background: {c['hover']}; }}
-QListWidget::item:selected {{ background: {c['selbg']}; color: {c['text']}; }}
-QListWidget, QTableView, QTextBrowser {{ background: {c['panel']}; border: 1px solid {c['border']};
+QListWidget::item:hover, QTreeView::item:hover {{ background: {c['hover']}; }}
+QListWidget::item:selected, QTreeView::item:selected {{ background: {c['selbg']}; color: {c['text']}; }}
+QListWidget, QTreeView, QTableView, QTextBrowser {{ background: {c['panel']}; border: 1px solid {c['border']};
     border-radius: 10px;
     gridline-color: {c['border']}; selection-background-color: {c['selbg']}; selection-color: {c['text']}; }}
 QTextBrowser {{ padding: 12px; }}
 QTableView {{ alternate-background-color: {c['panel2']}; }}
+QTableView#HybridTable::item:selected {{ background: {c['selbg']}; color: {c['text']}; }}
+QSplitter#HybridSplit::handle {{ background: {c['bg']}; }}
+QSplitter#HybridSplit::handle:hover {{ background: {c['border']}; }}
 QListWidget::item {{ padding: 5px 8px; }}
+QDialog#NichePicker {{ background: {c['bg']}; }}
+QTreeView::item {{ min-height: 27px; padding: 3px 5px; }}
+QTabBar#NicheSources {{ background: {c['bg']}; }}
+QTabBar#NicheSources::tab {{ background: {c['panel']}; border: 1px solid {c['border']};
+    border-radius: 8px; padding: 7px 14px; margin-right: 6px; }}
+QTabBar#NicheSources::tab:selected {{ background: {c['selbg']}; border-color: {_ACCENT}; }}
+QTabBar#NicheSources::tab:!selected:hover {{ background: {c['hover']}; }}
 QScrollBar:vertical {{
     width: 12px; margin: 3px 0; background: transparent; border: none; }}
 QScrollBar:horizontal {{
@@ -111,12 +121,15 @@ QProgressBar {{ background: {c['panel2']}; border: none; border-radius: 6px;
 QProgressBar::chunk {{ border-radius: 6px;
     background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {_ACCENT}, stop:1 {_ACCENT2}); }}
 QCheckBox, QRadioButton {{ spacing: 7px; }}
-QRadioButton::indicator, QCheckBox::indicator, QListWidget#DistrictList::indicator {{
+QRadioButton::indicator, QCheckBox::indicator, QListWidget#DistrictList::indicator,
+QTableView#ResultsTable::indicator {{
     width: 16px; height: 16px; background: {c['panel']}; border: 1px solid {c['indicator']}; }}
 QRadioButton::indicator {{ border-radius: 8px; }}
-QCheckBox::indicator, QListWidget#DistrictList::indicator {{ border-radius: 4px; }}
+QCheckBox::indicator, QListWidget#DistrictList::indicator,
+QTableView#ResultsTable::indicator {{ border-radius: 4px; }}
 QRadioButton::indicator:checked {{ image: url("{radio}"); border: none; width: 18px; height: 18px; }}
-QCheckBox::indicator:checked, QListWidget#DistrictList::indicator:checked {{
+QCheckBox::indicator:checked, QListWidget#DistrictList::indicator:checked,
+QTableView#ResultsTable::indicator:checked {{
     image: url("{check}"); border: none; width: 18px; height: 18px; }}
 QRadioButton::indicator:disabled, QCheckBox::indicator:disabled {{ border-color: {c['border']}; }}
 QSpinBox {{ padding-right: 34px; min-height: 20px; }}

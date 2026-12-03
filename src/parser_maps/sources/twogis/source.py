@@ -8,9 +8,12 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncGenerator
+from contextlib import aclosing
+from dataclasses import replace
 from urllib.parse import quote
 
 from loguru import logger
+from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Response
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
@@ -18,10 +21,12 @@ from parser_maps.browser.pool import BrowserPool, BrowserSession
 from parser_maps.core.models import Organization, Place, SourceName
 from parser_maps.core.ratelimit import AdaptiveRateLimiter
 from parser_maps.geo.area import load_area
+from parser_maps.geo.country import country_area
 from parser_maps.sources.twogis.locality import (
     ProjectCache,
     TwoGisProject,
     coords_url,
+    country_project_aliases,
     domain_for,
     item_in_locality,
     project_from_url,
@@ -155,6 +160,36 @@ class TwoGisSource:
         logger.warning("2GIS: не удалось определить проект по координатам, беру {}", city_path)
         return fallback
 
+    async def _search_country(
+        self, query: str, place: Place, max_items: int | None
+    ) -> AsyncGenerator[Organization, None]:
+        aliases = country_project_aliases(place.country_code)
+        boundary = country_area(place.country_code)
+        seen: set[str] = set()
+        succeeded = 0
+        for index, alias in enumerate(aliases, 1):
+            logger.info("2GIS: страна {}, {} из {}, {}", place.country_code, index, len(aliases), alias)
+            project = replace(
+                place, city_path=alias, name=None, lat=None, lon=None, area_wkb=None, whole_country=False
+            )
+            try:
+                async with aclosing(self.search(query, place=project)) as results:
+                    async for org in results:
+                        if org.source_id in seen:
+                            continue
+                        if org.lat is not None and org.lon is not None:
+                            if not boundary.contains(org.lat, org.lon):
+                                continue
+                        seen.add(org.source_id)
+                        yield org
+                        if max_items and len(seen) >= max_items:
+                            return
+                succeeded += 1
+            except PlaywrightError as exc:
+                logger.warning("2GIS: не удалось собрать {}: {}", alias, exc)
+        if succeeded == 0:
+            raise RuntimeError(f"2ГИС: не удалось собрать выдачу по стране {place.country_code}")
+
     async def search(
         self,
         query: str,
@@ -168,6 +203,12 @@ class TwoGisSource:
         (посёлок/село в проекте соседнего города), ищем «{query} {place.name}» в проекте и
         оставляем только организации этого пункта.
         """
+        if place.whole_country:
+            async with aclosing(self._search_country(query, place, max_items)) as results:
+                async for org in results:
+                    yield org
+            return
+
         city_path, city_name, lat, lon = place.city_path, place.name, place.lat, place.lon
         queue: asyncio.Queue[list[Organization]] = asyncio.Queue()
         total: int | None = None

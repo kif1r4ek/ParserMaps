@@ -23,10 +23,11 @@ from parser_maps.app.config import Settings
 from parser_maps.core.events import HybridReady, OrgFound, Phase, Progress
 from parser_maps.core.job import JobSpec
 from parser_maps.core.job_service import JobService
-from parser_maps.core.models import Organization
+from parser_maps.core.models import Mode, Organization
 from parser_maps.geo.repository import GeoRepository
 from parser_maps.storage.db import Database
 from parser_maps.storage.repository import JobRepository, row_to_org
+from parser_maps.storage.schema import Job
 from parser_maps.ui.motion import install_hover_motion
 from parser_maps.ui.screens.history import HistoryScreen
 from parser_maps.ui.screens.hybrid import HybridScreen
@@ -58,7 +59,7 @@ class MainWindow(QWidget):
         self.geo = GeoRepository(_geo_path(settings))
         self.db = Database(settings.db_path)
         self._purge_expired()
-        self.model = OrganizationsModel()
+        self.model = OrganizationsModel(self.db)
         self.job_service = JobService(settings)
 
         # Состояние текущей задачи — единственный источник правды для кнопок на всех экранах
@@ -221,6 +222,7 @@ class MainWindow(QWidget):
         self._flush_timer.stop()
         self._set_job_state(running=False)
         self._set_status(f"Ошибка: {msg}")
+        self.history.reload()
 
     def _purge_expired(self) -> None:
         """FR-11: удалить данные старше срока хранения (раз при старте приложения)."""
@@ -242,10 +244,20 @@ class MainWindow(QWidget):
 
     def _open_job(self, job_id: int) -> None:
         with self.db.session() as s:
-            rows = JobRepository(s).orgs_for_job(job_id)
-            orgs = [row_to_org(r) for r in rows]
-        self.model.set_orgs(orgs)
-        self._goto(1)
+            job = s.get(Job, job_id)
+            if job is None:
+                return
+            repo = JobRepository(s)
+            if job.mode == Mode.HYBRID:
+                hybrid = repo.load_hybrid_result(job)
+            else:
+                hybrid = None
+                orgs = [row_to_org(r) for r in repo.orgs_for_job(job_id)]
+        if hybrid is not None:
+            self._on_hybrid(hybrid)
+        else:
+            self.model.set_orgs(orgs)
+            self._goto(1)
 
     # --- тема ---
     def _apply_theme(self, theme: str) -> None:

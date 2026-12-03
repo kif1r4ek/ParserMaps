@@ -17,9 +17,10 @@ from PySide6.QtWidgets import (
 from parser_maps.core.job import JobSpec
 from parser_maps.core.models import EnrichPolicy, Mode
 from parser_maps.geo.city_resolver import resolve_2gis
-from parser_maps.geo.repository import GeoRepository, LocalityHit
+from parser_maps.geo.repository import CountryHit, GeoRepository, LocalityHit
 from parser_maps.ui.geo_picker import GeoPicker
 from parser_maps.ui.job_controls import JobControls
+from parser_maps.ui.niche_picker import NichePicker
 from parser_maps.ui.widgets import Card, JobButton, StepSpinBox
 
 _MODES = [("2ГИС", Mode.TWOGIS, True), ("Яндекс Карты", Mode.YANDEX, True), ("Гибрид", Mode.HYBRID, True)]
@@ -55,7 +56,8 @@ class ParsingScreen(QWidget):
         super().__init__()
         self.geo = geo
         self.mode = Mode.TWOGIS
-        self.locality: LocalityHit | None = None
+        self.place: LocalityHit | CountryHit | None = None
+        self._niche_picker: NichePicker | None = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(24, 24, 24, 24)
@@ -86,12 +88,18 @@ class ParsingScreen(QWidget):
         # география
         geo_card = Card("География")
         self.geo_picker = GeoPicker(geo)
-        self.geo_picker.localitySelected.connect(self._on_locality)
+        self.geo_picker.placeSelected.connect(self._on_place)
         geo_card.add(self.geo_picker)
         root.addWidget(geo_card)
 
         # ниша + параметры
         niche_card = Card("Ниша и параметры")
+        niche_actions = QHBoxLayout()
+        browse_niches = QPushButton("Выбрать нишу из списка")
+        browse_niches.clicked.connect(self._open_niche_picker)
+        niche_actions.addWidget(browse_niches)
+        niche_actions.addStretch()
+        niche_card.layout_box().addLayout(niche_actions)
         self.niche = QLineEdit()
         self.niche.setPlaceholderText("Например: кафе, шиномонтаж, стоматология…")
         niche_card.add(self.niche)
@@ -141,41 +149,55 @@ class ParsingScreen(QWidget):
 
     def _set_mode(self, mode: Mode) -> None:
         self.mode = mode
+        if self._niche_picker and mode is not Mode.HYBRID:
+            self._niche_picker.set_source(_SOURCE_NAME[mode])
 
-    def _on_locality(self, hit: LocalityHit) -> None:
-        self.locality = hit
+    def _open_niche_picker(self) -> None:
+        if self._niche_picker is None:
+            self._niche_picker = NichePicker(self.window())
+            if self.mode is not Mode.HYBRID:
+                self._niche_picker.set_source(_SOURCE_NAME[self.mode])
+            self._niche_picker.queryPicked.connect(self.niche.setText)
+        self._niche_picker.open()
+        self._niche_picker.search.setFocus()
+
+    def _on_place(self, hit: LocalityHit | CountryHit | None) -> None:
+        self.place = hit
 
     def _on_start(self) -> None:
-        if self.locality is None:
-            self.update_progress("Выберите населённый пункт")
+        place = self.place
+        if place is None:
+            self.update_progress("Выберите страну или населённый пункт")
             return
         query = self.niche.text().strip()
         if not query:
             self.update_progress("Введите нишу (поисковый запрос)")
             return
-        districts = self.geo_picker.selected_districts()
-        if districts == []:
-            self.update_progress("Выберите хотя бы один район")
-            return
-        ids = sorted(d.id for d in districts) if districts else None
-        city = resolve_2gis(self.locality)
-        policy = _POLICIES[self._policy_group.checkedId()][1]
-        limit = self.limit.value() or None
         spec = JobSpec(
             mode=self.mode,
             query=query,
-            city_path=city.city_path,
-            city_name=self.locality.name,
-            country_code=self.locality.country_code,
-            lat=self.locality.lat,
-            lon=self.locality.lon,
-            population=self.locality.population,
-            area_wkb=self.geo.area_wkb(self.locality.id, ids),
-            area_key=",".join(map(str, ids)) if ids else "",
-            area_label=", ".join(d.name for d in districts) if districts else None,
-            enrich_policy=policy,
-            max_items=limit,
+            city_path="",
+            city_name=place.name,
+            enrich_policy=_POLICIES[self._policy_group.checkedId()][1],
+            max_items=self.limit.value() or None,
         )
+        if isinstance(place, CountryHit):
+            spec.city_path = f"country:{place.code}"
+            spec.country_code = place.code
+            spec.whole_country = True
+        else:
+            districts = self.geo_picker.selected_districts()
+            if districts == []:
+                self.update_progress("Выберите хотя бы один район")
+                return
+            ids = sorted(d.id for d in districts) if districts else None
+            spec.city_path = resolve_2gis(place).city_path
+            spec.country_code = place.country_code
+            spec.lat, spec.lon = place.lat, place.lon
+            spec.population = place.population
+            spec.area_wkb = self.geo.area_wkb(place.id, ids)
+            spec.area_key = ",".join(map(str, ids)) if ids else ""
+            spec.area_label = ", ".join(d.name for d in districts) if districts else None
         self.set_running(True)
         self.startRequested.emit(spec, _SOURCE_NAME[self.mode], self.windows.value())
 

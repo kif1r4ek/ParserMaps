@@ -1,6 +1,6 @@
 [project]
 name = "parser-maps"
-version = "0.0.1"
+version = "0.0.2"
 description = "Сбор карточек организаций из 2GIS и Яндекс Карт (РФ, КЗ, РБ) — десктоп-приложение"
 readme = "README.md"
 license = "MIT"

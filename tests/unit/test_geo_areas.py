@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from parser_maps.geo.area import load_area
 from parser_maps.geo.db import make_geo_engine
 from parser_maps.geo.repository import GeoRepository
-from parser_maps.geo.schema import CityArea, District, GeoBase, Locality
+from parser_maps.geo.schema import CityArea, Country, District, GeoBase, Locality
 
 CITY_ID = 1496747  # условный geonames id «Новосибирска»
 
@@ -24,6 +24,7 @@ def _geo(tmp_path, *, with_osm: bool = True):
                        name_ascii="Novosibirsk", type="city", feature_code="PPLA", population=1_600_000,
                        lat=55.03, lon=82.92))
         if with_osm:
+            s.add(Country(id=1, code="RU", name="Россия"))
             # два соседних «района» 0.1° × 0.1° и граница города вокруг них
             s.add(CityArea(locality_id=CITY_ID, osm_id=1, admin_level=6,
                            geom_wkb=wkb.dumps(box(82.8, 54.9, 83.0, 55.1))))

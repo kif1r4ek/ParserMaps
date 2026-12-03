@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from itertools import batched
 from typing import Any
 
 import zstandard as zstd
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, tuple_
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
+from parser_maps.core.events import HybridReady
 from parser_maps.core.models import Contact, Organization, SourceName, WorkingHours
-from parser_maps.storage.schema import Job, OrgSource
+from parser_maps.hybrid.runner import HybridRow
+from parser_maps.storage.schema import Job, OrgSource, ProcessedLead
 
 _cctx = zstd.ZstdCompressor(level=10)
 _dctx = zstd.ZstdDecompressor()
@@ -83,6 +87,25 @@ def row_to_org(row: OrgSource) -> Organization:
     )
 
 
+class LeadRepository:
+    def __init__(self, session: Session) -> None:
+        self.s = session
+
+    def processed_keys(self) -> set[tuple[str, str]]:
+        rows = self.s.execute(select(ProcessedLead.source, ProcessedLead.source_id))
+        return {(source, source_id) for source, source_id in rows}
+
+    def set_processed(self, keys: set[tuple[str, str]], checked: bool) -> None:
+        if checked:
+            stmt = sqlite_insert(ProcessedLead).on_conflict_do_nothing()
+            self.s.execute(stmt, [{"source": source, "source_id": sid} for source, sid in keys])
+        else:
+            key = tuple_(ProcessedLead.source, ProcessedLead.source_id)
+            for batch in batched(keys, 400):
+                self.s.execute(delete(ProcessedLead).where(key.in_(batch)))
+
+
+
 class JobRepository:
     def __init__(self, session: Session) -> None:
         self.s = session
@@ -140,6 +163,45 @@ class JobRepository:
 
     def orgs_for_job(self, job_id: int) -> list[OrgSource]:
         return list(self.s.scalars(select(OrgSource).where(OrgSource.job_id == job_id)))
+
+    def save_hybrid_result(self, job: Job, result: HybridReady) -> None:
+        """Снимок карточек и точные пары, полученные в этом запуске."""
+        cards: dict[tuple[SourceName, str], Organization] = {}
+        pairs = []
+        for row in result.rows:
+            for org in (row.gis, row.yandex):
+                if org is not None:
+                    cards[org.source, org.source_id] = org
+            pairs.append({
+                "name": row.name,
+                "gis": row.gis.source_id if row.gis else None,
+                "yandex": row.yandex.source_id if row.yandex else None,
+                "score": row.score,
+                "diffs": sorted(row.diffs),
+            })
+        self.s.add_all(org_to_row(org, job.id) for org in cards.values())
+        job.stats_json = json.dumps({"row_count": len(pairs), "pairs": pairs}, ensure_ascii=False)
+
+    def load_hybrid_result(self, job: Job) -> HybridReady:
+        if not job.stats_json:
+            return HybridReady()
+        pairs = json.loads(job.stats_json)["pairs"]
+        cards = {(row.source, row.source_id): row_to_org(row) for row in self.orgs_for_job(job.id)}
+        rows = []
+        for pair in pairs:
+            gis = cards.get((SourceName.TWOGIS, pair["gis"]))
+            yandex = cards.get((SourceName.YANDEX, pair["yandex"]))
+            if gis is not None or yandex is not None:
+                rows.append(HybridRow(
+                    name=pair["name"],
+                    in_2gis=gis is not None,
+                    in_yandex=yandex is not None,
+                    gis=gis,
+                    yandex=yandex,
+                    score=pair["score"],
+                    diffs=set(pair["diffs"]),
+                ))
+        return HybridReady.from_rows(rows)
 
     def recent_job_orgs(
         self,

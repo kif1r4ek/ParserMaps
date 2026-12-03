@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from parser_maps.geo.repository import DistrictInfo, GeoRepository, LocalityHit
+from parser_maps.geo.repository import CountryHit, DistrictInfo, GeoRepository, LocalityHit
 from parser_maps.ui.widgets import ThemedComboBox
 
 _TYPES = [("Все типы", None), ("Город", "city"), ("Посёлок", "town"), ("Село", "village")]
@@ -29,12 +29,12 @@ class _SearchSignals(QObject):
 
 
 class GeoPicker(QWidget):
-    localitySelected = Signal(object)  # LocalityHit | None
+    placeSelected = Signal(object)  # LocalityHit | CountryHit | None
 
     def __init__(self, geo: GeoRepository) -> None:
         super().__init__()
         self.geo = geo
-        self.selected: LocalityHit | None = None
+        self.selected: LocalityHit | CountryHit | None = None
 
         self._search_version = 0
         self._search_running = False
@@ -114,6 +114,11 @@ class GeoPicker(QWidget):
             self._on_country()
 
     def _on_country(self) -> None:
+        if self.selected is not None:
+            self.selected = None
+            self.chosen.setText("Пункт не выбран")
+            self._load_districts(None)
+            self.placeSelected.emit(None)
         code = self.country.currentData()
         self.region.blockSignals(True)
         self.region.clear()
@@ -161,6 +166,12 @@ class GeoPicker(QWidget):
             return
         self._search_running = False
         self.results.clear()
+        code = self.country.currentData()
+        if code:
+            country = CountryHit(code, self.country.currentText())
+            item = QListWidgetItem(f"Вся страна · {country.name}")
+            item.setData(Qt.ItemDataRole.UserRole, country)
+            self.results.addItem(item)
         if hits is None:
             message = QListWidgetItem("Не удалось прочитать справочник")
             message.setFlags(Qt.ItemFlag.NoItemFlags)
@@ -169,24 +180,29 @@ class GeoPicker(QWidget):
         for h in hits:
             label = f"{h.name} · {h.region_name or ''} · {_pop(h.population)}"
             item = QListWidgetItem(label)
-            item.setData(256, h)
+            item.setData(Qt.ItemDataRole.UserRole, h)
             self.results.addItem(item)
 
     def _on_pick(self, item: QListWidgetItem) -> None:
-        if self._search_running or item.data(256) is None:
+        if self._search_running or item.data(Qt.ItemDataRole.UserRole) is None:
             return
-        hit: LocalityHit = item.data(256)
+        hit: LocalityHit | CountryHit = item.data(Qt.ItemDataRole.UserRole)
         self.selected = hit
-        self.chosen.setText(f"Выбрано: {hit.name} ({hit.region_name or hit.country_code})")
+        if isinstance(hit, CountryHit):
+            self.chosen.setText(f"Выбрано: вся страна · {hit.name}")
+            self._load_districts(None)
+        else:
+            self.chosen.setText(f"Выбрано: {hit.name} ({hit.region_name or hit.country_code})")
+            self._load_districts(hit)
         self.chosen.setObjectName("H2")
-        self._load_districts(hit)
-        self.localitySelected.emit(hit)
+        self.placeSelected.emit(hit)
 
     # --- районы ---
-    def _load_districts(self, hit: LocalityHit) -> None:
+    def _load_districts(self, hit: LocalityHit | None) -> None:
         self._syncing = True
         self.district_list.clear()
-        for d in self.geo.districts(hit.id):
+        districts = self.geo.districts(hit.id) if hit else []
+        for d in districts:
             item = QListWidgetItem(d.name)
             item.setData(256, d)
             item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
